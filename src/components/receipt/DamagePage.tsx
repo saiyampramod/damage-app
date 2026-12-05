@@ -19,6 +19,7 @@ import {
   canReopen,
   coveredByGroup,
   groupStarted,
+  leftOn,
   paidBack,
   receiptOf,
   reopenBill,
@@ -36,7 +37,7 @@ import { Txt } from '../Txt';
 import { usePay } from '../v2/money';
 
 import { ReopenSheet, ShareLines } from './InfoSheets';
-import { Frame, GroupBadge, HeadButton, SheetNote } from './parts';
+import { BigButton, Frame, GroupBadge, HeadButton, SheetNote } from './parts';
 import { BalanceCard, EveryoneList, PaymentCard, TotalsCard, itemOf } from './SettleParts';
 
 export function DamagePage({ bill }: { bill: Bill }) {
@@ -68,6 +69,9 @@ export function DamagePage({ bill }: { bill: Bill }) {
   const shown = groupSquare ? xs.map((t) => ({ ...t, done: true })) : xs;
   const yours = xs.filter((t) => t.from === ME || t.to === ME);
   const left = yours.filter((t) => !t.done).length;
+  // What the wallets (Settle up, 29 Oct) would move here: yours to pay, theirs to collect.
+  const toPay = yours.filter((t) => t.from === ME && !lockedFor(t)).reduce((a, t) => a + leftOn(t), 0);
+  const toCollect = yours.filter((t) => t.to === ME && !lockedFor(t)).reduce((a, t) => a + leftOn(t), 0);
 
   function doReopen() {
     setReopen(false);
@@ -141,6 +145,27 @@ export function DamagePage({ bill }: { bill: Bill }) {
 
       <BalanceCard balance={groupSquare ? 0 : mine.balance} transfers={shown} />
 
+      {toPay >= 0.5 || toCollect >= 0.5 ? (
+        <View style={styles.wallets}>
+          {toPay >= 0.5 ? (
+            <BigButton
+              lime
+              label={`Pay ${inr(toPay)}`}
+              style={styles.grow}
+              onPress={() => router.push(`/settle?side=owe&bill=${bill.id}`)}
+            />
+          ) : null}
+          {toCollect >= 0.5 ? (
+            <BigButton
+              lime={toPay < 0.5}
+              label={`Collect ${inr(toCollect)}`}
+              style={styles.grow}
+              onPress={() => router.push(`/settle?side=owed&bill=${bill.id}`)}
+            />
+          ) : null}
+        </View>
+      ) : null}
+
       <Label text="To settle" aside={yours.length ? `${left} left for you` : undefined} />
       {yours.length ? (
         yours.map((t) => {
@@ -151,7 +176,8 @@ export function DamagePage({ bill }: { bill: Bill }) {
               item={it}
               locked={lockedFor(t)}
               asking={!!asking?.items.some((i) => i.transfer === t)}
-              onPay={() => pay([it])}
+              // Pay is the wallets everywhere (the founder, 29 Oct), opened on this person.
+              onPay={() => router.push(`/settle?side=owe&bill=${bill.id}&person=${t.to}`)}
               onYes={yes}
               onNotYet={notYet}
             />
@@ -185,6 +211,7 @@ export function DamagePage({ bill }: { bill: Bill }) {
 
 const styles = StyleSheet.create({
   grow: { flex: 1, minWidth: 0, gap: 2 },
+  wallets: { flexDirection: 'row', gap: 10, marginHorizontal: gutter, marginTop: 16 },
   name: { marginHorizontal: 20, gap: 4 },
   nameText: { ...typeScale.amount, lineHeight: 36 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },

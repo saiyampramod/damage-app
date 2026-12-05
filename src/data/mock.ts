@@ -3,6 +3,7 @@
  * Names, bills and groups come from the Damage wireframes (v2).
  * Dates are relative to today so ages like "11 days" stay sensible.
  */
+import { LIVE } from './mode';
 import type { Bill, Circle, Person, PersonId } from './types';
 
 export const ME: PersonId = 'me';
@@ -128,3 +129,16 @@ export const strangers: Record<PersonId, Person & { code: string; mutual: Person
   isha: { id: 'isha', name: 'Isha', shape: 'circle', upi: 'isha.n@okhdfcbank', code: 'ISHA9PM', mutual: ['jay', 'riya', 'sris'] },
   karan: { id: 'karan', name: 'Karan', shape: 'circle', code: 'KARAN3T', mutual: ['neth'] },
 };
+
+/*
+ * Live mode shows none of this. The store fills `people` and `bills` from the server
+ * (`sync.ts`), so the examples are cleared here, before any other module reads them, and no
+ * example person can turn up in a picker, a friend list or Activity. You stay `ME`.
+ */
+if (LIVE) {
+  bills.length = 0;
+  for (const k of Object.keys(people)) delete people[k];
+  for (const k of Object.keys(strangers)) delete strangers[k];
+  circles.length = 0;
+  people[ME] = { id: ME, name: '', letter: '', shape: 'circle' };
+}

@@ -6,7 +6,7 @@
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { StyleSheet, TextInput, View, type TextInputInstance } from 'react-native';
 
 import { Icon } from '@/components/Icon';
 import { Label } from '@/components/ledger/parts';
@@ -25,6 +25,7 @@ import { Txt } from '@/components/Txt';
 import { ME } from '@/data/mock';
 import { nameOf } from '@/data/quick';
 import {
+  CODE_LENGTH,
   accept,
   cancelRequest,
   cleanCode,
@@ -58,7 +59,7 @@ export default function FriendsScreen() {
   const [code, setCode] = useState('');
   const [q, setQ] = useState('');
   const [qr, setQr] = useState(false);
-  const codeRef = useRef<TextInput>(null);
+  const codeRef = useRef<TextInputInstance>(null);
 
   const typed = cleanCode(code);
   const found = typed.length >= 4 ? findByCode(code) : undefined;
@@ -84,7 +85,9 @@ export default function FriendsScreen() {
     } else if (!found) {
       result = (
         <Txt variant="label" color={colors.inkSoft} style={styles.hint}>
-          {typed.length < 7 ? 'Keep typing: codes are 7 letters and numbers.' : 'Nobody has that code. Check it with them?'}
+          {typed.length < CODE_LENGTH
+            ? `Keep typing: codes are ${CODE_LENGTH} letters and numbers.`
+            : 'Nobody has that code. Check it with them?'}
         </Txt>
       );
     } else {

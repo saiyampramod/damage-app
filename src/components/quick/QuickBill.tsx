@@ -12,6 +12,7 @@ import {
   TextInput,
   View,
   useWindowDimensions,
+  type TextInputInstance,
 } from 'react-native';
 
 import { PaidBySheet, SplitSheet } from '@/components/expense/BillSheets';
@@ -81,8 +82,8 @@ export function QuickBill({ open, start, inGroup, onClose, onAdded }: Props) {
   const [pick, setPick] = useState<Pick>(null);
   const [amtFocus, setAmtFocus] = useState(false);
   const [nameW, setNameW] = useState(0);
-  const amtRef = useRef<TextInput>(null);
-  const nameRef = useRef<TextInput>(null);
+  const amtRef = useRef<TextInputInstance>(null);
+  const nameRef = useRef<TextInputInstance>(null);
 
   // A fresh bill each time it opens: last time's people filled in, number keys up.
   useEffect(() => {
@@ -394,7 +395,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   nameWrap: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minHeight: 44 },
-  // Bowlby One sits tall: lines a good bit taller than the size, or iOS crops the tops.
+  // Display type sits tall: lines a good bit taller than the size, or iOS crops the tops.
   nameText: { fontFamily: fonts.display, fontSize: 22, lineHeight: 32, includeFontPadding: false },
   measure: { position: 'absolute', left: 0, top: 0, opacity: 0 },
   nameInput: { color: colors.ink, padding: 0, height: 40, minWidth: 40 },

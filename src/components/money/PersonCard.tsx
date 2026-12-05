@@ -21,16 +21,34 @@ export const BIG_WIDTH = 104;
 /** The tallest avatar; smaller ones sit on the same line so the pills line up. */
 export const BIG_MAX = 84;
 
-/** A person, big. `size` grows with the amount (the biggest is `BIG_MAX`), the way it always did. */
-export function BigPerson({ id, amount, size }: { id: PersonId; amount: number; size: number }) {
+/**
+ * A person, big. `size` grows with the amount (the biggest is `BIG_MAX`), the way it always did.
+ * A Settle up uses the same row (the founder, 21 Nov: "the same as the home page"): `onPress` opens
+ * its pay card in place of their page, `words` says it in its own words and `done` fades a paid one.
+ */
+export function BigPerson({
+  id,
+  amount,
+  size,
+  onPress,
+  words: said,
+  done,
+}: {
+  id: PersonId;
+  amount: number;
+  size: number;
+  onPress?: () => void;
+  words?: string;
+  done?: boolean;
+}) {
   const name = nameOf(id);
-  const words = amount > 0 ? `${name} owes you` : `You owe ${name}`;
+  const words = said ?? (amount > 0 ? `${name} owes you` : `You owe ${name}`);
   return (
     <Pressable
-      onPress={() => router.push(`/person/${id}`)}
+      onPress={onPress ?? (() => router.push(`/person/${id}`))}
       accessibilityRole="button"
       accessibilityLabel={`${words} ${inr(amount)}`}
-      style={({ pressed }) => [styles.spot, { transform: [{ scale: pressed ? 0.95 : 1 }] }]}>
+      style={({ pressed }) => [styles.spot, { transform: [{ scale: pressed ? 0.95 : 1 }] }, done && { opacity: 0.45 }]}>
       <View style={styles.faceBox}>
         <PersonSticker id={id} size={size} />
       </View>

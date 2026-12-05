@@ -11,6 +11,7 @@ import {
   ScrollView,
   StyleSheet,
   View,
+  type ScrollViewInstance,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -43,7 +44,7 @@ export function Frame({
   right?: ReactNode;
   bar?: ReactNode;
   overlay?: ReactNode;
-  scrollRef?: RefObject<ScrollView | null>;
+  scrollRef?: RefObject<ScrollViewInstance | null>;
   children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
@@ -174,6 +175,7 @@ export function BigButton({
   disabled = false,
   height = 52,
   light = false,
+  danger = false,
   style,
   accessibilityLabel,
 }: {
@@ -185,9 +187,12 @@ export function BigButton({
   height?: number;
   /** A smaller shadow, for a button inside a card. */
   light?: boolean;
+  /** Its words in red: a button that deletes something. */
+  danger?: boolean;
   style?: ViewStyle;
   accessibilityLabel?: string;
 }) {
+  const ink = disabled ? colors.inkMuted : danger ? colors.outText : colors.ink;
   return (
     <Pressable
       onPress={onPress}
@@ -204,12 +209,8 @@ export function BigButton({
         style,
         pressed && !disabled && styles.pressed,
       ]}>
-      {icon ? <Icon name={icon} size={18} color={disabled ? colors.inkMuted : colors.ink} /> : null}
-      <Txt
-        variant="rowTitle"
-        color={disabled ? colors.inkMuted : colors.ink}
-        numberOfLines={1}
-        style={height < 50 ? { fontSize: 15 } : null}>
+      {icon ? <Icon name={icon} size={18} color={ink} /> : null}
+      <Txt variant="rowTitle" color={ink} numberOfLines={1} style={height < 50 ? { fontSize: 15 } : null}>
         {label}
       </Txt>
     </Pressable>
@@ -421,6 +422,7 @@ export function AmountBox({
   faint = false,
   unit = '₹',
   warn = false,
+  big = false,
 }: {
   value: string;
   faint?: boolean;
@@ -428,6 +430,8 @@ export function AmountBox({
   unit?: '₹' | '%';
   /** Red: more than it can be (more than the bill). */
   warn?: boolean;
+  /** Bigger, for a full page ("You paid…"). */
+  big?: boolean;
 }) {
   const n = Number(value || 0);
   const ink = warn ? colors.outText : !n || faint ? colors.inkMuted : colors.ink;
@@ -438,8 +442,8 @@ export function AmountBox({
       accessible
       accessibilityLabel={pct ? `${n} percent` : `₹${n}`}
       accessibilityLiveRegion="polite">
-      {pct ? null : <Txt style={[styles.amountRupee, { color: ink }]}>₹</Txt>}
-      <Txt style={[styles.amount, { color: ink }]}>
+      {pct ? null : <Txt style={[styles.amountRupee, big && styles.amountRupeeBig, { color: ink }]}>₹</Txt>}
+      <Txt style={[styles.amount, big && amountFit(n), { color: ink }]} numberOfLines={1}>
         {pct ? value || '0' : n.toLocaleString('en-IN')}
       </Txt>
       {pct ? <Txt style={[styles.amountRupee, { color: ink }]}>%</Txt> : null}
@@ -529,6 +533,7 @@ export function Keypad({
   onChange,
   fresh = false,
   decimal = false,
+  keyHeight = 50,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -536,6 +541,8 @@ export function Keypad({
   fresh?: boolean;
   /** A point instead of 00, for a percentage like 12.5. Two places at most. */
   decimal?: boolean;
+  /** Taller keys on a full page ("You paid…"); 50 in a sheet. */
+  keyHeight?: number;
 }) {
   const keys = decimal ? KEYS.map((k) => (k === '00' ? '.' : k)) : KEYS;
   function press(k: string) {
@@ -556,6 +563,7 @@ export function Keypad({
           accessibilityLabel={k === 'del' ? 'Delete' : k === '.' ? 'Point' : k}
           style={({ pressed }) => [
             styles.keyPad,
+            { height: keyHeight },
             k === 'del' && styles.keyDel,
             pressed && { backgroundColor: k === 'del' ? colors.highlight : colors.hairline },
           ]}>
@@ -568,6 +576,12 @@ export function Keypad({
       ))}
     </View>
   );
+}
+
+/** The big amount shrinks as it grows, so ₹16,20,999 still fits on one line. */
+function amountFit(n: number) {
+  const len = n.toLocaleString('en-IN').length;
+  return len <= 6 ? styles.amountBig : len <= 8 ? { fontSize: 58, lineHeight: 76 } : { fontSize: 46, lineHeight: 62 };
 }
 
 /** Quick amounts above the keys ("Full bill", "What's left", "Half"). The picked one is lime. */
@@ -858,6 +872,8 @@ const styles = StyleSheet.create({
   },
   amountRupee: { fontFamily: fonts.display, fontSize: 32, lineHeight: 44 },
   amount: { fontFamily: fonts.display, fontSize: 50, lineHeight: 64 },
+  amountRupeeBig: { fontSize: 40, lineHeight: 56 },
+  amountBig: { fontSize: 72, lineHeight: 92 },
   keys: {
     flexDirection: 'row',
     flexWrap: 'wrap',

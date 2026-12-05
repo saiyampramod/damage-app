@@ -1,7 +1,8 @@
-import { Modal, Pressable, Share, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 
 import type { PersonId } from '@/data/types';
+import { shareText } from '@/lib/pay';
 import { colors, gutter, radius, stroke } from '@/theme/tokens';
 
 import { Icon } from '../Icon';
@@ -23,11 +24,7 @@ type Props = {
 export function GroupReady({ name, people, code, onDone }: Props) {
   const link = inviteLink(code);
   async function share() {
-    try {
-      await Share.share({ message: `Join ${name} on Damage: https://${link}` });
-    } catch {
-      // The share sheet was closed or isn't available. Nothing to do.
-    }
+    await shareText(`Join ${name} on Damage: https://${link}`);
   }
 
   return (

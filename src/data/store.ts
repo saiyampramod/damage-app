@@ -3,12 +3,17 @@
  *
  * It reads and changes the example data in `mock.ts` in place (settling a payment
  * marks it done, moving a bill sets its group) and
- * tells every screen using `useStore()` to draw again. When the backend is wired up,
- * these functions become API calls and the screens stay the same.
+ * tells every screen using `useStore()` to draw again.
+ *
+ * Live mode (`EXPO_PUBLIC_API_URL` set): the same functions run, so every screen keeps its
+ * instant change, and each then tells the server (`remote()`, registered by `sync.ts`), which
+ * answers with the bill or group as it now stands; that answer replaces what's here. The
+ * examples are never built; `replaceAll` fills the store from the server instead.
  */
 import { useSyncExternalStore } from 'react';
 
 import { ME, bills, people } from './mock';
+import { LIVE } from './mode';
 import { NEEDS_YOU } from './money';
 import {
   evenAmong,
@@ -25,8 +30,10 @@ import {
   type Line,
   type Receipt,
 } from './receipt';
+import { remote } from './remote';
 import { PAID_BACK, sampleReceipt } from './samples';
-import type { Bill, GroupKind, PersonId, Transfer } from './types';
+import type { Bill, GroupKind, Person, PersonId, Transfer } from './types';
+import { absorbLineIds, keepRates, type AppData } from './wire';
 import { groupColors } from '../theme/tokens';
 
 const GROUP_TINTS = groupColors.length;
@@ -60,7 +67,17 @@ export function useStore(): number {
 
 /* ---------- bills and groups ---------- */
 
-export const billById = (id: string): Bill | undefined => bills.find((b) => b.id === id);
+/**
+ * Live mode: a bill or group made on the phone gets the server's id once it's saved. Screens that
+ * opened it by its first id (`/bill/r…`) still find it.
+ */
+const alias = new Map<string, string>();
+
+/** The id a bill goes by now. */
+export const currentId = (id: string): string => alias.get(id) ?? id;
+
+export const billById = (id: string): Bill | undefined =>
+  bills.find((b) => b.id === id) ?? (alias.has(id) ? bills.find((b) => b.id === alias.get(id)) : undefined);
 
 /** The bills inside a group, newest first. */
 export const billsIn = (groupId: string): Bill[] =>
@@ -90,11 +107,18 @@ export type Item = { person: PersonId; bill: Bill; amount: number; transfer: Tra
 
 const involvesMe = (t: Transfer) => t.from === ME || t.to === ME;
 
-function toItem(bill: Bill, t: Transfer): Item {
+/** What's still to pay on a payment: nothing once it's done, else its amount less any part payments. */
+export const leftOn = (t: Transfer) => (t.done ? 0 : Math.max(0, t.amount - (t.got ?? 0)));
+/** What has been paid on a payment so far: all of it once it's done. */
+export const paidOn = (t: Transfer) => (t.done ? t.amount : Math.min(t.amount, t.got ?? 0));
+
+/** A payment from your side. An open one counts only what's left on it (part payments, 29 Oct). */
+export function toItem(bill: Bill, t: Transfer): Item {
+  const v = t.done ? t.amount : leftOn(t);
   return {
     person: t.to === ME ? t.from : t.to,
     bill,
-    amount: t.to === ME ? t.amount : -t.amount,
+    amount: t.to === ME ? v : -v,
     transfer: t,
   };
 }
@@ -231,6 +255,32 @@ export function openBillList(): Bill[] {
 /** The open bills shown as price tags: the first `FEATURED` of `openBillList`. Home shows exactly these. */
 export const featuredBills = (): Bill[] => openBillList().slice(0, FEATURED);
 
+/** When the last thing happened on it: a group is as fresh as its newest bill. */
+export function lastTouched(b: Bill): string {
+  return b.kind === 'group' ? billsIn(b.id).reduce((d, x) => (x.date > d ? x.date : d), b.date) : b.date;
+}
+
+/** Waiting on you: a bill to tag, pay for or close, or a group with one of those inside. */
+export function needsYouOn(b: Bill): boolean {
+  return b.kind === 'group'
+    ? billsIn(b.id).some((x) => NEEDS_YOU.includes(x.status))
+    : NEEDS_YOU.includes(b.status);
+}
+
+/**
+ * Bills on their own and open groups, in the one order Bills and Home share (a group's bills live
+ * inside the group and never show here on their own): anything waiting on you first, then by the
+ * last thing that happened.
+ */
+export function openTagList(): Bill[] {
+  const byTouch = (a: Bill, b: Bill) => lastTouched(b).localeCompare(lastTouched(a));
+  const list = [...openBillList().filter((b) => !b.groupId), ...groupList().active];
+  return [
+    ...list.filter(needsYouOn).sort(byTouch),
+    ...list.filter((b) => !needsYouOn(b)).sort(byTouch),
+  ];
+}
+
 /** A group at a glance: what's been spent, where you stand, and how far it's got. */
 export type GroupView = {
   group: Bill;
@@ -294,6 +344,7 @@ export function settle(items: Item[]): () => void {
   for (const i of items) if (i.bill.transfers.every((t) => t.done)) i.bill.status = 'settled';
   items.forEach((i) => retallyGroupOf(i.bill));
   changed();
+  for (const x of before) if (!x.done) tellPayment(x.bill, x.t);
   return () => {
     for (const x of before) {
       x.t.done = x.done;
@@ -302,7 +353,74 @@ export function settle(items: Item[]): () => void {
     }
     before.forEach((x) => retallyGroupOf(x.bill));
     changed();
+    for (const x of before) if (!x.done) tellPayment(x.bill, x.t);
   };
+}
+
+/** Live mode: tell the server where one payment stands now. */
+function tellPayment(bill: Bill, t: Transfer) {
+  remote()?.payment(bill, {
+    from: t.from,
+    to: t.to,
+    amount: t.amount,
+    done: t.done,
+    ...(!t.done && t.got ? { got: t.got } : {}),
+  });
+}
+
+/** A payment is finished: done, and its bill (or group) settled if it was the last one. */
+function finish(bill: Bill, t: Transfer) {
+  t.done = true;
+  justNow.add(t);
+  if (bill.transfers.every((x) => x.done)) bill.status = 'settled';
+}
+
+/** Puts a payment, its bill and that bill's group back the way they were (for Undo). */
+function keep(bill: Bill, t: Transfer): () => void {
+  const was = { amount: t.amount, done: t.done, got: t.got, status: bill.status, now: justNow.has(t) };
+  return () => {
+    t.amount = was.amount;
+    t.done = was.done;
+    t.got = was.got;
+    bill.status = was.status;
+    if (!was.now) justNow.delete(t);
+    retallyGroupOf(bill);
+    changed();
+    tellPayment(bill, t);
+  };
+}
+
+/**
+ * Money in on one payment, all of it or part (Settle up's Mark payment, 29 Oct). Once it's all
+ * in, the payment is done. Returns a function that puts it back (for Undo).
+ */
+export function receive(item: Item, amount: number): () => void {
+  const t = item.transfer;
+  const undo = keep(item.bill, t);
+  if (t.done || amount < 0.5) return undo;
+  t.got = Math.min(t.amount, (t.got ?? 0) + Math.round(amount));
+  if (t.amount - t.got < 0.5) finish(item.bill, t);
+  retallyGroupOf(item.bill);
+  changed();
+  tellPayment(item.bill, t);
+  return undo;
+}
+
+/**
+ * Fix what someone owes on one payment (Settle up's Edit, 29 Oct): the whole amount, part
+ * payments included. If what's come in already covers it, the payment is done. Returns Undo.
+ */
+export function setOwed(item: Item, amount: number): () => void {
+  const t = item.transfer;
+  const undo = keep(item.bill, t);
+  t.amount = Math.max(0, Math.round(amount));
+  if (!t.done && t.amount - (t.got ?? 0) < 0.5) finish(item.bill, t);
+  retallyGroupOf(item.bill);
+  changed();
+  // Live mode: the server has no way to change what a payment is for, only whether it's paid,
+  // so its answer puts the amount back. No screen calls this today.
+  tellPayment(item.bill, t);
+  return undo;
 }
 
 /* ---------- reminders ---------- */
@@ -332,6 +450,7 @@ export function moveBill(bill: Bill, groupId: string | undefined) {
     if (group) retally(group);
   }
   changed();
+  if (from !== groupId) remote()?.moveBill(bill, from);
 }
 
 /* ---------- bills from a receipt: tagging, who paid, the reveal ---------- */
@@ -339,7 +458,8 @@ export function moveBill(bill: Bill, groupId: string | undefined) {
 const receipts = new Map<string, Receipt>();
 
 /** The receipt behind a scanned or typed bill. Other bills don't have one. */
-export const receiptOf = (billId: string): Receipt | undefined => receipts.get(billId);
+export const receiptOf = (billId: string): Receipt | undefined =>
+  receipts.get(billId) ?? receipts.get(alias.get(billId) ?? '');
 
 /** Bring the bill's total, stage and payer in line with its receipt. */
 function syncReceipt(bill: Bill, r: Receipt) {
@@ -351,9 +471,9 @@ function syncReceipt(bill: Bill, r: Receipt) {
 
 /**
  * A new bill from the Check it step. It starts with just you, or with a group's people
- * when it was scanned into a group. Returns its id.
+ * when it was scanned into a group. Returns its id. `scanId` (live mode) ties it to the scan.
  */
-export function addReceiptBill(name: string, receipt: Receipt, groupId?: string): string {
+export function addReceiptBill(name: string, receipt: Receipt, groupId?: string, scanId?: string): string {
   const group = groupId ? billById(groupId) : undefined;
   const bill: Bill = {
     id: `r${Date.now().toString(36)}`,
@@ -371,6 +491,7 @@ export function addReceiptBill(name: string, receipt: Receipt, groupId?: string)
   syncReceipt(bill, receipt);
   if (group) group.billCount = billsIn(group.id).length;
   changed();
+  remote()?.createBill(bill, receipt, { reveal: false, scanId });
   return bill.id;
 }
 
@@ -390,6 +511,7 @@ export function editReceipt(bill: Bill, change: (r: Receipt) => void) {
   }
   syncReceipt(bill, r);
   changed();
+  remote()?.receiptChanged(bill);
 }
 
 /** Who's on the bill. You always are; anyone dropped takes their tags and payments with them. */
@@ -400,6 +522,9 @@ export function setBillPeople(bill: Bill, ids: PersonId[]) {
   const group = bill.groupId ? billById(bill.groupId) : undefined;
   // Anyone added to a bill in a group joins the group too.
   if (group) group.people = [...group.people, ...next.filter((p) => !group.people.includes(p))];
+  // Who's on it goes to the server first; the receipt's changes (their tags and payments gone)
+  // follow it.
+  remote()?.billPeople(bill);
   editReceipt(bill, (r) => Object.assign(r, forget(r, next)));
 }
 
@@ -471,12 +596,20 @@ function retally(g: Bill) {
     if (!r || NEEDS_YOU.includes(b.status)) continue;
     for (const p of b.people) add(p, netFor(r, b.people, p));
     for (const t of b.transfers) {
-      if (!t.done) continue;
-      add(t.from, t.amount);
-      add(t.to, -t.amount);
+      const v = paidOn(t);
+      if (!v) continue;
+      add(t.from, v);
+      add(t.to, -v);
     }
   }
-  const made = g.transfers.filter((t) => t.done);
+  // The group's open payments are worked out again below; money already in on one of them
+  // (a part payment) is kept as a payment of its own, so it isn't lost.
+  const made = [
+    ...g.transfers.filter((t) => t.done),
+    ...g.transfers
+      .filter((t) => !t.done && (t.got ?? 0) >= 0.5)
+      .map((t) => ({ from: t.from, to: t.to, amount: t.got ?? 0, done: true })),
+  ];
   for (const t of made) {
     add(t.from, t.amount);
     add(t.to, -t.amount);
@@ -504,6 +637,7 @@ export function revealDamage(bill: Bill) {
   lock(bill, r);
   retallyGroupOf(bill);
   changed();
+  remote()?.reveal(bill);
 }
 
 /**
@@ -515,8 +649,7 @@ export function canReopen(bill: Bill): boolean {
 }
 
 /** What has already been paid back on a bill, on the bill itself. */
-export const paidBack = (bill: Bill) =>
-  bill.transfers.filter((t) => t.done).reduce((a, t) => a + t.amount, 0);
+export const paidBack = (bill: Bill) => bill.transfers.reduce((a, t) => a + paidOn(t), 0);
 
 /**
  * Unlock a revealed bill to fix a mistake: tagging and who paid open again. Nothing already paid
@@ -532,6 +665,7 @@ export function reopenBill(bill: Bill): boolean {
   syncReceipt(bill, r);
   retallyGroupOf(bill);
   changed();
+  remote()?.reopen(bill);
   return true;
 }
 
@@ -562,6 +696,7 @@ export function unsettle(item: Item): () => void {
     retallyGroupOf(bill);
   }
   changed();
+  tellPayment(bill, transfer);
   return () => {
     transfer.done = true;
     bill.transfers = before.list;
@@ -569,6 +704,7 @@ export function unsettle(item: Item): () => void {
     // A group gets back its own payments exactly as they were; a bill's group is worked out again.
     if (bill.kind !== 'group') retallyGroupOf(bill);
     changed();
+    tellPayment(bill, transfer);
   };
 }
 
@@ -614,6 +750,7 @@ export function addGroup(
   };
   bills.push(g);
   changed();
+  remote()?.createGroup(g);
   return g.id;
 }
 
@@ -627,7 +764,88 @@ export function setGroupPeople(g: Bill, ids: PersonId[]): PersonId[] {
   const stay = g.people.filter((p) => !want.has(p) && onBills.has(p));
   g.people = [...g.people.filter((p) => want.has(p) || onBills.has(p)), ...[...want].filter((p) => !g.people.includes(p))];
   changed();
+  remote()?.groupPeople(g);
   return stay;
+}
+
+/** Edit group: its name, kind and colour. Who's in goes through `setGroupPeople`. */
+export function editGroup(g: Bill, c: { name: string; groupKind: GroupKind; tint: number }) {
+  g.name = c.name;
+  g.groupKind = c.groupKind;
+  g.tint = c.tint;
+  changed();
+  remote()?.editGroup(g);
+}
+
+/** Who can't leave a group: anyone on one of its bills. */
+export function stuckInGroup(g: Bill): Set<PersonId> {
+  return new Set(billsIn(g.id).flatMap((b) => b.people));
+}
+
+/** What deleting a group does to its bills (`deleteGroup`). */
+export type GroupDeletion = 'bills stay' | 'bills go' | 'settle first';
+
+/**
+ * Nothing paid through the group yet: its bills stay, each on its own, with their own payments
+ * (every bill in a group has them). Paid through it and all settled: its bills go with it. Paid
+ * through it and still open: it can't go yet, because its bills on their own would ask again for
+ * money already paid through the group.
+ */
+export function deletion(g: Bill): GroupDeletion {
+  if (!groupStarted(g)) return 'bills stay';
+  return g.status === 'settled' ? 'bills go' : 'settle first';
+}
+
+/** Delete group, the way `deletion` says. Returns Undo. */
+export function deleteGroup(g: Bill): () => void {
+  const way = deletion(g);
+  if (way === 'settle first') return () => {};
+  const inside = billsIn(g.id);
+  const was = inside.map((b) => ({ b, mine: b.mine }));
+  const gone = way === 'bills go' ? [g, ...inside] : [g];
+  const at = gone.map((x) => ({ x, i: bills.indexOf(x) })).sort((a, b) => a.i - b.i);
+  if (way === 'bills stay') {
+    for (const b of inside) {
+      b.groupId = undefined;
+      b.mine = undefined;
+    }
+  }
+  for (const x of gone) bills.splice(bills.indexOf(x), 1);
+  changed();
+  // Live mode: the server deletes it once Undo has had its moment.
+  const callOff = remote()?.deleteGroup(g);
+  return () => {
+    callOff?.();
+    for (const { x, i } of at) if (!bills.includes(x)) bills.splice(Math.min(i, bills.length), 0, x);
+    for (const { b, mine } of was) {
+      b.groupId = g.id;
+      b.mine = mine;
+    }
+    changed();
+  };
+}
+
+/** Leave group: only once you're on none of its bills and square in it (`canLeave`). */
+export function canLeave(g: Bill): boolean {
+  if (stuckInGroup(g).has(ME)) return false;
+  return Math.abs(totalsOf(g).get(ME)?.balance ?? 0) < 0.5;
+}
+
+/**
+ * Leave group: you come out of it and it goes from your lists; the others keep it. Returns Undo.
+ * The server has no way to leave a group yet, so live mode doesn't offer it (Group settings says so).
+ */
+export function leaveGroup(g: Bill): () => void {
+  const i = bills.indexOf(g);
+  const was = g.people;
+  g.people = g.people.filter((p) => p !== ME);
+  if (i >= 0) bills.splice(i, 1);
+  changed();
+  return () => {
+    g.people = was;
+    if (!bills.includes(g)) bills.splice(Math.min(Math.max(i, 0), bills.length), 0, g);
+    changed();
+  };
 }
 
 /** A Quick bill, as Add saves it: one amount, who paid it, and how it's split. */
@@ -684,9 +902,11 @@ export function addQuickBill(q: QuickInput): string {
     group.people = [...group.people, ...ids.filter((p) => !group.people.includes(p))];
   }
   syncReceipt(bill, r);
-  if (!toTag(r).length && paidUp(r)) lock(bill, r);
+  const ready = !toTag(r).length && paidUp(r);
+  if (ready) lock(bill, r);
   if (group) retally(group);
   changed();
+  remote()?.createBill(bill, r, { reveal: ready });
   return bill.id;
 }
 
@@ -724,7 +944,7 @@ function seedExamples() {
     if (g.transfers.length && g.transfers.every((t) => t.done)) g.status = 'settled';
   }
 }
-seedExamples();
+if (!LIVE) seedExamples();
 
 /* ---------- totals, like Splitwise ---------- */
 
@@ -749,9 +969,10 @@ export function totalsOf(source: Bill): Map<PersonId, Totals> {
       : [source];
   const moved = (ts: Transfer[]) =>
     ts.forEach((x) => {
-      if (!x.done) return;
-      get(x.from).made += x.amount;
-      get(x.to).got += x.amount;
+      const v = paidOn(x);
+      if (!v) return;
+      get(x.from).made += v;
+      get(x.to).got += v;
     });
   for (const b of inside) {
     const r = receipts.get(b.id);
@@ -824,3 +1045,164 @@ export function byBill(
   return { rows, bills, viaGroup, balance: bills + viaGroup };
 }
 
+/* ---------- live mode: what the server says ---------- */
+
+/** Make `target` exactly `next`, keeping the object (screens hold on to it). */
+function assign<T extends object>(target: T, next: T) {
+  const t = target as Record<string, unknown>;
+  for (const k of Object.keys(t)) if (!(k in next)) delete t[k];
+  Object.assign(target, next);
+}
+
+/**
+ * Put the server's receipt into the one the screens hold: each line keeps its object where the
+ * id matches, and a percentage add-on the server didn't send back stays while it still matches.
+ */
+function assignReceipt(target: Receipt, next: Receipt) {
+  const rates = keepRates(target, next);
+  const old = new Map(target.lines.map((l) => [l.id, l]));
+  target.lines = next.lines.map((l) => {
+    const o = old.get(l.id);
+    if (!o) return l;
+    assign(o, l);
+    return o;
+  });
+  target.tax = next.tax;
+  target.service = next.service;
+  target.discount = next.discount;
+  target.paid = next.paid;
+  if (rates) target.rates = rates;
+  else delete target.rates;
+}
+
+function blankMe(): Person {
+  return { id: ME, name: '', letter: '', shape: 'circle' };
+}
+
+/** People from a server answer: added, or brought up to date. You stay as your account says. */
+export function mergePeople(list: Person[]) {
+  for (const p of list) {
+    if (p.id === ME) continue;
+    if (people[p.id]) assign(people[p.id], p);
+    else people[p.id] = p;
+  }
+}
+
+/**
+ * Everything the store holds, from the server (a full sync): bills and groups, people, receipts.
+ * Objects already on screen are kept and brought up to date, so a page holding a bill or a line
+ * keeps working. `me` is you as your account says (name, UPI ID).
+ */
+export function replaceAll(next: AppData, me?: Partial<Person>) {
+  const old = new Map(bills.map((b) => [b.id, b]));
+  const list = next.bills.map((nb) => {
+    const o = old.get(nb.id);
+    if (!o) return nb;
+    assign(o, nb);
+    return o;
+  });
+  bills.length = 0;
+  bills.push(...list);
+  for (const [id, r] of Object.entries(next.receipts)) {
+    const cur = receipts.get(id);
+    if (cur) assignReceipt(cur, r);
+    else receipts.set(id, r);
+  }
+  for (const id of [...receipts.keys()]) if (!(id in next.receipts)) receipts.delete(id);
+  for (const k of Object.keys(people)) if (k !== ME && !(k in next.people)) delete people[k];
+  mergePeople(Object.values(next.people));
+  if (!people[ME]) people[ME] = blankMe();
+  if (me) Object.assign(people[ME], me);
+  changed();
+}
+
+/**
+ * One bill or group as the server now has it (a write's answer), with its receipt for a bill.
+ * Returns the store's object for it. Call `notify()` once the whole answer is in.
+ */
+export function applyBill(next: Bill, r?: Receipt): Bill {
+  const at = bills.findIndex((b) => b.id === next.id);
+  let bill = next;
+  if (at >= 0) {
+    bill = bills[at];
+    assign(bill, next);
+  } else {
+    bills.push(next);
+  }
+  if (r) {
+    const cur = receipts.get(bill.id);
+    if (cur) {
+      absorbLineIds(cur, r);
+      assignReceipt(cur, r);
+    } else receipts.set(bill.id, r);
+  }
+  return bill;
+}
+
+/** A bill or group made on the phone has been saved: from now on it goes by the server's id. */
+export function rekey(tempId: string, realId: string) {
+  if (tempId === realId) return;
+  const b = bills.find((x) => x.id === tempId);
+  // An answer for the real id got in first: keep the phone's object, drop the copy.
+  const dup = bills.findIndex((x) => x.id === realId);
+  if (b && dup >= 0) bills.splice(dup, 1);
+  if (b) b.id = realId;
+  const r = receipts.get(tempId);
+  if (r) {
+    receipts.delete(tempId);
+    receipts.set(realId, r);
+  }
+  for (const x of bills) if (x.groupId === tempId) x.groupId = realId;
+  alias.set(tempId, realId);
+  changed();
+}
+
+/** You, as your account says. */
+export function setMe(me: { name: string; upi?: string | null }) {
+  if (!people[ME]) people[ME] = blankMe();
+  const p = people[ME];
+  p.name = me.name;
+  p.letter = me.name.trim().charAt(0).toUpperCase();
+  if (me.upi) p.upi = me.upi;
+  else delete p.upi;
+  changed();
+}
+
+/** Profile: your name. In live mode it's saved to your account (and every bill you're on). */
+export function saveMyName(name: string) {
+  const me = people[ME];
+  me.name = name;
+  me.letter = name.charAt(0).toUpperCase();
+  changed();
+  remote()?.saveMe({ name });
+}
+
+/** Profile: your UPI ID, or none. */
+export function saveMyUpi(upi: string | undefined) {
+  people[ME].upi = upi;
+  changed();
+  remote()?.saveMe({ upi: upi ?? null });
+}
+
+/**
+ * Someone else's UPI ID, typed in on the pay card when they haven't added one (the founder, 21 Nov:
+ * "if an id has not been added, give them an option to add an id"). Kept on this phone: the server
+ * has no way yet to take another person's UPI ID.
+ */
+export function saveUpiFor(person: PersonId, upi: string) {
+  if (!people[person]) return;
+  people[person].upi = upi;
+  changed();
+}
+
+/** Signed out: nothing of the last person's is left. */
+export function clearAll() {
+  bills.length = 0;
+  receipts.clear();
+  alias.clear();
+  nudged.clear();
+  justNow.clear();
+  for (const k of Object.keys(people)) delete people[k];
+  people[ME] = blankMe();
+  changed();
+}

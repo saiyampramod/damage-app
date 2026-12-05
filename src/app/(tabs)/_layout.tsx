@@ -11,7 +11,8 @@ export default function TabsLayout() {
       <Tabs.Screen name="index" options={{ title: 'Home' }} />
       <Tabs.Screen name="people" options={{ title: 'People' }} />
       <Tabs.Screen name="bills" options={{ title: 'Bills' }} />
-      <Tabs.Screen name="dashboard" options={{ title: 'Dashboard' }} />
+      {/* Groups has the last spot (the founder, 21 Nov); the Dashboard moved to your profile button. */}
+      <Tabs.Screen name="groups" options={{ title: 'Groups' }} />
     </Tabs>
   );
 }

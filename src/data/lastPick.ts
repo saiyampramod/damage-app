@@ -18,3 +18,8 @@ export function rememberPick(cats: CategoryId[], pick: LastPick) {
   cats.forEach((c) => picks.set(c, pick));
   picks.set('any', pick);
 }
+
+/** Signed out: forget the last person's picks. */
+export function forgetPicks() {
+  picks.clear();
+}

@@ -13,6 +13,7 @@ import { had, isTagged, leftOf, units, whoHad, type Line } from '@/data/receipt'
 import type { PersonId } from '@/data/types';
 import { inr } from '@/lib/format';
 import { colors, gutter, shadow, stroke } from '@/theme/tokens';
+import { PeekRow } from '@/components/PeekRow';
 
 import { Icon } from '../Icon';
 import { Txt } from '../Txt';
@@ -136,11 +137,7 @@ export function ItemCard({
         {state === 'done' ? <Chip tone="ok" text="Tagged" /> : null}
       </View>
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.strip}
-        contentContainerStyle={styles.stripIn}>
+      <PeekRow item={SLOT_W} face={51} gap={10} lead={4} style={styles.strip} contentContainerStyle={styles.stripIn}>
         <Slot
           label={everyone ? (many ? 'Split' : 'Edit') : 'Add'}
           onPress={onSplit}
@@ -192,7 +189,7 @@ export function ItemCard({
             </Slot>
           );
         })}
-      </ScrollView>
+      </PeekRow>
 
       {open && ids.length ? (
         <View style={styles.split}>
@@ -208,6 +205,9 @@ export function ItemCard({
     </View>
   );
 }
+
+/** One person on an item: every slot the same width, so the next one can peek in by 30%. */
+const SLOT_W = 56;
 
 const styles = StyleSheet.create({
   meIdle: { opacity: 0.75 },
@@ -234,10 +234,11 @@ const styles = StyleSheet.create({
   },
   chips: { flexDirection: 'row', gap: 6, marginTop: 6, flexWrap: 'wrap' },
   strip: { marginTop: 10, marginHorizontal: -4 },
-  stripIn: { gap: 10, paddingHorizontal: 4, paddingTop: 5, paddingBottom: 2 },
-  slot: { alignItems: 'center', gap: 6, minWidth: 52 },
+  /** Side padding and the gap come from PeekRow. */
+  stripIn: { paddingTop: 5, paddingBottom: 2 },
+  slot: { alignItems: 'center', gap: 6, width: SLOT_W },
   slotFace: { width: 51, height: 51, alignItems: 'center', justifyContent: 'center' },
-  slotName: { maxWidth: 56 },
+  slotName: { maxWidth: SLOT_W },
   add: {
     width: 42,
     height: 42,

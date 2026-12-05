@@ -1,10 +1,17 @@
 /**
- * Dashboard: your month in bills. Your share this month and how it compares with last month, your
- * spend limit (how much of it you've used, what's left a day), week by week, "The receipts don't
- * lie" (biggest hit, partner in crime, danger day), who you split with most, spend by group, and
- * Finance control (warn at 80%, check big bills, Sunday summary, chase old money). ‹ › steps
- * through the months. Share my month sends it as text (a story card image comes later). A bill
- * counts once its damage is revealed. The limit and controls live in `data/limits.ts`.
+ * Dashboard: your month in bills. Not a tab any more: your profile button on Home opens it, and so
+ * does the "Your month" bar under Home's receipt (the founder, 21 Nov: "remove the dashboard from
+ * the nav bar… move it to the profile button… and also home page as a link to the dashboard").
+ *
+ * On top, the same top as Bills and Groups (the page title, here with Back), then you: your face,
+ * name and UPI ID, and the Settings bar, which opens what used to be Profile (name, UPI ID, friend
+ * code, notifications, sign out: the setting-up stuff, `profile.tsx`). Then ‹ month › and THE
+ * SUMMARY (his call: "a summary in a very readable and engaging one"): your share that month, big,
+ * how many bills, more or less than the month before, then three facts from the receipts (biggest
+ * hit, partner in crime, danger day). Then your spend limit (how much of it you've used, what's left
+ * a day), week by week, who you split with most, spend by group, and Finance control (warn at 80%,
+ * check big bills, Sunday summary, chase old money). Share my month sends it as text. A bill counts
+ * once its damage is revealed. The limit and controls live in `data/limits.ts`.
  */
 import { router } from 'expo-router';
 import { useState } from 'react';
@@ -14,12 +21,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DottedBackground } from '@/components/DottedBackground';
 import { StatusShade } from '@/components/Screen';
 import { Icon } from '@/components/Icon';
-import { Label, TabTop } from '@/components/ledger/parts';
+import { Label } from '@/components/ledger/parts';
 import { LimitSheet } from '@/components/money/LimitSheet';
 import { BigButton, Face } from '@/components/receipt/parts';
 import { Toggle } from '@/components/social/parts';
 import { Txt } from '@/components/Txt';
 import { controls, daysLeft, setControl } from '@/data/limits';
+import { ME, people } from '@/data/mock';
 import { nameOf } from '@/data/quick';
 import {
   addMonths,
@@ -33,9 +41,8 @@ import {
 import { useStore } from '@/data/store';
 import { inr } from '@/lib/format';
 import { shareText } from '@/lib/pay';
+import { backOrHome } from '@/lib/nav';
 import { colors, fonts, gutter, radius, shadow, stroke } from '@/theme/tokens';
-
-const DOCK = 64;
 const WEEK_LABELS = ['1–7', '8–14', '15–21', '22–28', '29+'];
 
 /** ₹1.2k for the small labels over the bars. */
@@ -55,6 +62,7 @@ export default function DashboardScreen() {
   const next = k >= 0 && k < all.length - 1 ? all[k + 1] : undefined;
 
   const s = monthStats(at);
+  const me = people[ME];
   const last = monthStats(addMonths(at, -1));
   const diff = s.total - last.total;
   const peak = Math.max(...s.weeks, 1);
@@ -100,10 +108,47 @@ export default function DashboardScreen() {
       <ScrollView
         contentContainerStyle={{
           paddingTop: insets.top + 12,
-          paddingBottom: Math.max(insets.bottom, 12) + 6 + DOCK + 28,
+          paddingBottom: Math.max(insets.bottom, 12) + 28,
         }}
         showsVerticalScrollIndicator={false}>
-        <TabTop title="Dashboard" />
+        {/* The top Bills and Groups have: the page title, here with Back. */}
+        <View style={styles.top}>
+          <Pressable
+            onPress={backOrHome}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+            hitSlop={6}
+            style={({ pressed }) => [styles.back, pressed && { opacity: 0.6 }]}>
+            <Icon name="back" size={24} strokeWidth={2.6} color={colors.ink} />
+          </Pressable>
+          <Txt variant="pageTitle" accessibilityRole="header">
+            Dashboard
+          </Txt>
+        </View>
+
+        {/* You, and the Settings bar (what used to be Profile). */}
+        <View style={styles.me}>
+          <Face id={ME} size={52} />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Txt variant="rowTitle" numberOfLines={1} style={{ fontSize: 20, lineHeight: 26 }}>
+              {me?.name ?? 'You'}
+            </Txt>
+            <Txt variant="rowSub" color={colors.inkSoft} numberOfLines={1}>
+              {me?.upi ?? 'No UPI ID yet'}
+            </Txt>
+          </View>
+        </View>
+        <Pressable
+          onPress={() => router.push('/profile')}
+          accessibilityRole="button"
+          accessibilityLabel="Settings"
+          style={({ pressed }) => [styles.settings, pressed && { opacity: 0.7 }]}>
+          <Icon name="settings" size={20} strokeWidth={2.4} color={colors.ink} />
+          <Txt variant="label" style={{ flex: 1, fontSize: 15 }}>
+            Settings
+          </Txt>
+          <Icon name="chevron" size={18} strokeWidth={2.6} color={colors.inkSoft} />
+        </Pressable>
 
         <View style={styles.months}>
           <Pressable
@@ -129,23 +174,53 @@ export default function DashboardScreen() {
           </Pressable>
         </View>
 
-        <View style={styles.hero}>
+        {/* The summary: the month at a glance, then three facts from the receipts. */}
+        <View style={styles.summary}>
           <Txt variant="eyebrow" color={colors.inkSoft}>
-            YOUR SHARE IN {name.toUpperCase()}
+            {`YOUR ${name.toUpperCase()}`}
           </Txt>
           <Txt style={styles.big}>{inr(s.total)}</Txt>
-          <Txt variant="label" style={{ fontSize: 14, textAlign: 'center' }}>
-            {s.count ? `Across ${s.count} ${s.count === 1 ? 'bill' : 'bills'}` : 'No bills revealed yet'}
-            {last.total > 0 && s.count ? (
-              <>
-                {' · '}
-                <Txt variant="label" style={{ fontSize: 14 }}>
-                  {inr(Math.abs(diff))} {diff > 0 ? 'more' : 'less'}
-                </Txt>
-                {` than ${monthName(addMonths(at, -1))}`}
-              </>
-            ) : null}
+          <Txt variant="label" style={{ fontSize: 15 }}>
+            {s.count ? `your share of ${s.count} ${s.count === 1 ? 'bill' : 'bills'}` : 'No bills revealed yet'}
           </Txt>
+          {last.total > 0 && s.count && Math.abs(diff) >= 1 ? (
+            <View style={styles.versus}>
+              <Icon
+                name={diff > 0 ? 'upload' : 'down'}
+                size={14}
+                strokeWidth={3}
+                color={diff > 0 ? colors.outText : colors.inText}
+              />
+              <Txt variant="label" color={diff > 0 ? colors.outText : colors.inText} style={{ fontSize: 13.5 }}>
+                {`${inr(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${monthName(addMonths(at, -1))}`}
+              </Txt>
+            </View>
+          ) : null}
+          {s.biggest || s.partner || s.danger ? (
+            <View style={styles.facts}>
+              {s.biggest ? (
+                <Fact
+                  icon="bolt"
+                  label="Biggest hit"
+                  value={s.biggest.bill.name}
+                  amount={inr(s.biggest.share)}
+                  onPress={() => router.push(`/bill/${s.biggest!.bill.id}`)}
+                />
+              ) : null}
+              {s.partner ? (
+                <Fact
+                  icon="people"
+                  label="Partner in crime"
+                  value={nameOf(s.partner.person)}
+                  amount={`${s.partner.bills} ${s.partner.bills === 1 ? 'bill' : 'bills'}`}
+                  onPress={() => router.push(`/person/${s.partner!.person}`)}
+                />
+              ) : null}
+              {s.danger ? (
+                <Fact icon="flag" label="Danger day" value={s.danger.day} amount={inr(s.danger.total)} />
+              ) : null}
+            </View>
+          ) : null}
         </View>
 
         <Label
@@ -225,60 +300,6 @@ export default function DashboardScreen() {
                 <Txt variant="rowSub" color={colors.inkHint} style={{ marginTop: 10 }}>
                   The lime bar is this week.
                 </Txt>
-              ) : null}
-            </View>
-
-            <Label text="The receipts don’t lie" />
-            {s.biggest ? (
-              <Pressable
-                onPress={() => router.push(`/bill/${s.biggest!.bill.id}`)}
-                accessibilityRole="button"
-                accessibilityLabel={`Biggest hit: ${s.biggest.bill.name}, your share ${inr(s.biggest.share)}`}
-                style={({ pressed }) => [styles.card, styles.hit, pressed && styles.pressed]}>
-                <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  <Txt variant="eyebrow" color={colors.inkHint}>
-                    BIGGEST HIT
-                  </Txt>
-                  <Txt variant="rowTitle" numberOfLines={1}>
-                    {s.biggest.bill.name}
-                  </Txt>
-                </View>
-                <Txt style={styles.hitAmount}>{inr(s.biggest.share)}</Txt>
-              </Pressable>
-            ) : null}
-            <View style={styles.two}>
-              {s.partner ? (
-                <Pressable
-                  onPress={() => router.push(`/person/${s.partner!.person}`)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Partner in crime: ${nameOf(s.partner.person)}, ${s.partner.bills} bills together`}
-                  style={({ pressed }) => [styles.card, styles.half, pressed && styles.pressed]}>
-                  <Txt variant="eyebrow" color={colors.inkHint}>
-                    PARTNER IN CRIME
-                  </Txt>
-                  <View style={styles.partner}>
-                    <Face id={s.partner.person} size={34} />
-                    <Txt variant="rowTitle" numberOfLines={1} style={{ flex: 1 }}>
-                      {nameOf(s.partner.person)}
-                    </Txt>
-                  </View>
-                  <Txt variant="rowSub" color={colors.inkSoft}>
-                    {s.partner.bills} {s.partner.bills === 1 ? 'bill' : 'bills'} together
-                  </Txt>
-                </Pressable>
-              ) : null}
-              {s.danger ? (
-                <View style={[styles.card, styles.half]} accessible accessibilityLabel={`Danger day: ${s.danger.day}, ${inr(s.danger.total)}`}>
-                  <Txt variant="eyebrow" color={colors.inkHint}>
-                    DANGER DAY
-                  </Txt>
-                  <Txt variant="rowTitle" style={{ marginTop: 6 }}>
-                    {s.danger.day}
-                  </Txt>
-                  <Txt variant="rowSub" color={colors.inkSoft}>
-                    {inr(s.danger.total)} gone
-                  </Txt>
-                </View>
               ) : null}
             </View>
 
@@ -431,6 +452,45 @@ export default function DashboardScreen() {
   );
 }
 
+/** One fact in the summary: a small icon, what it is, the thing, and its number; some open a page. */
+function Fact({
+  icon,
+  label,
+  value,
+  amount,
+  onPress,
+}: {
+  icon: 'bolt' | 'people' | 'flag';
+  label: string;
+  value: string;
+  amount: string;
+  onPress?: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityLabel={`${label}: ${value}, ${amount}`}
+      style={({ pressed }) => [styles.fact, pressed && { opacity: 0.7 }]}>
+      <View style={styles.factIcon}>
+        <Icon name={icon} size={16} strokeWidth={2.4} color={colors.ink} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Txt variant="micro" color={colors.inkSoft} style={{ letterSpacing: 0.6 }}>
+          {label.toUpperCase()}
+        </Txt>
+        <Txt variant="rowTitle" numberOfLines={1} style={{ fontSize: 16 }}>
+          {value}
+        </Txt>
+      </View>
+      <Txt variant="rowTitle" style={{ fontSize: 16 }}>
+        {amount}
+      </Txt>
+    </Pressable>
+  );
+}
+
 /** One finance control: what it does in a line, a switch, and sometimes a Change link. */
 function ControlRow({
   title,
@@ -482,20 +542,60 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   step: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  hero: {
+  top: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 8, paddingRight: 8, minHeight: 56 },
+  back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  me: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: gutter, marginTop: 6 },
+  /** The Settings bar: the search bar's shape on Bills and Groups. */
+  settings: {
+    flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 8,
+    gap: 10,
     marginHorizontal: gutter,
-    paddingTop: 14,
-    paddingBottom: 16,
-    paddingHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 8,
+    height: 46,
+    paddingHorizontal: 18,
     borderWidth: stroke.s,
     borderColor: colors.line,
-    borderRadius: 18,
-    backgroundColor: colors.highlightSoft,
-    boxShadow: shadow.s,
+    borderRadius: radius.pill,
+    backgroundColor: colors.paper,
   },
-  big: { fontFamily: fonts.display, fontSize: 44, lineHeight: 58 },
+  summary: {
+    marginTop: 8,
+    marginHorizontal: gutter,
+    paddingTop: 16,
+    paddingBottom: 8,
+    paddingHorizontal: 16,
+    borderWidth: stroke.m,
+    borderColor: colors.line,
+    borderRadius: 22,
+    backgroundColor: colors.highlightSoft,
+    boxShadow: shadow.m,
+  },
+  big: { fontFamily: fonts.display, fontSize: 48, lineHeight: 60 },
+  versus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.paper,
+  },
+  facts: { marginTop: 14, borderTopWidth: stroke.s, borderTopColor: colors.line, borderStyle: 'dashed' },
+  fact: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingVertical: 8 },
+  factIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: stroke.s,
+    borderColor: colors.line,
+    backgroundColor: colors.paper,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   card: {
     marginHorizontal: gutter,
     padding: 14,
@@ -518,11 +618,6 @@ const styles = StyleSheet.create({
   },
   barNow: { backgroundColor: colors.highlight },
   barNone: { borderColor: colors.hairline, backgroundColor: colors.quiet },
-  hit: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
-  hitAmount: { fontFamily: fonts.display, fontSize: 24, lineHeight: 34 },
-  two: { flexDirection: 'row', gap: 12, marginHorizontal: gutter },
-  half: { flex: 1, marginHorizontal: 0, minHeight: 112, gap: 4 },
-  partner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
   who: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingVertical: 8 },
   whoTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   ruled: { borderTopWidth: 1.5, borderTopColor: colors.hairline },

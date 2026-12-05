@@ -1,6 +1,6 @@
-import { router } from 'expo-router';
 import { View } from 'react-native';
 
+import { backOrHome } from '@/lib/nav';
 import { colors, gutter, radius, shadow, stroke } from '@/theme/tokens';
 
 import { CircleButton } from './CircleButton';
@@ -22,7 +22,7 @@ export function Placeholder({ title, points, withNav = false, back = false }: Pr
     <Screen withNav={withNav}>
       <View style={{ paddingHorizontal: gutter, gap: 18 }}>
         {back ? (
-          <CircleButton accessibilityLabel="Back" onPress={() => router.back()}>
+          <CircleButton accessibilityLabel="Back" onPress={() => backOrHome()}>
             <Icon name="back" size={20} />
           </CircleButton>
         ) : null}

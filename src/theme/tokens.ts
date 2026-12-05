@@ -28,6 +28,8 @@ const palette = {
   redWash: '#FDE9E9',
   limeWash: '#EEF9CF',
   greyFill: '#ECECEA',
+  /** The shimmering placeholder in Settle up's pay pop-up while the QR slides in. */
+  skeleton: '#ECEEF1',
   greyFillText: '#5F5F5F',
 } as const;
 
@@ -47,9 +49,20 @@ export const colors = {
   chipEdge: 'rgba(0,0,0,0.2)',
   /** A row while it's pressed, and the inside of an opened group stack. */
   pressed: 'rgba(0,0,0,0.04)',
+  /** A placeholder that shimmers while something loads (Settle up's pay pop-up). */
+  skeleton: palette.skeleton,
   inset: palette.offWhite,
-  /** The dim layer behind a sheet. */
-  veil: 'rgba(0,0,0,0.45)',
+  /** Hint text and faded choices on a group's own colour (Create group's name and kind). */
+  onTintHint: 'rgba(27,31,39,0.4)',
+  /** The dim layer behind every pop-up and sheet: 70% (the founder's call, 25 Oct; it was 45%). */
+  veil: 'rgba(0,0,0,0.7)',
+  /**
+   * The one lighter dim: behind Check it's small item sheet, so the line being changed still shows
+   * above it (the founder's pick, 5 Dec, "Small sheet"). Every other pop-up keeps `veil`.
+   */
+  veilLight: 'rgba(27,31,39,0.28)',
+  /** A field to type in on a white sheet (Check it's item sheet). */
+  field: 'rgba(27,31,39,0.04)',
   paper: palette.white,
   line: palette.black,
   shade: palette.black,
@@ -85,9 +98,18 @@ export const colors = {
   onOwedSoft: palette.greyText,
   /** The number on a black tag (money coming back): a bright green that reads on black. */
   inOnInk: palette.greenBright,
+  /** An amount you owe, on a black tag. */
+  outOnInk: '#FF9A84',
   oweFill: palette.white,
   onOwe: palette.black,
   needsFill: palette.lime,
+  /** Price tags are coloured by what they are (the founder's call, 27 Oct): a bill on its own is white, a group is lime, a recurring bill is black. Money and stage are in the words, not the fill. A bill was cream (#f4f1e0) until the founder, 15 Nov: "I don't want the cream color anywhere". */
+  tagBill: palette.white,
+  tagGroup: palette.lime,
+  tagGroupSlip: palette.limeWash,
+  tagRecur: palette.black,
+  onTagRecur: palette.white,
+  onTagRecurSoft: palette.greyText,
   onNeeds: palette.black,
   onNeedsSoft: palette.blackSoft,
 
@@ -150,12 +172,24 @@ export function avatarColor(id: string): string {
  * To change a font: load the new one there and point the role here.
  */
 export const fonts = {
-  display: 'BowlbyOne_400Regular',
+  // Bricolage Grotesque (27 Oct). Was: display Bowlby One, body Rethink Sans 500/700/800.
+  display: 'BricolageGrotesque-Display',
   wordmark: 'ArchivoExpanded-Black',
-  body: 'RethinkSans_500Medium',
-  bodyBold: 'RethinkSans_700Bold',
-  bodyHeavy: 'RethinkSans_800ExtraBold',
+  body: 'BricolageGrotesque-Medium',
+  bodyBold: 'BricolageGrotesque-Bold',
+  bodyHeavy: 'BricolageGrotesque-ExtraBold',
+  // Its condensed ExtraBold, cut at optical size 96: group posters' names and amounts (11 Nov).
+  poster: 'BricolageGrotesque-Condensed',
 } as const;
+
+/**
+ * The font files group posters draw with Skia (`group/PosterArt`), which loads fonts from the file
+ * rather than by name.
+ */
+export const posterFaces = {
+  condensed: require('../../assets/fonts/BricolageGrotesque-Condensed.ttf'),
+  heavy: require('../../assets/fonts/BricolageGrotesque-ExtraBold.ttf'),
+};
 
 export const type = {
   poster: { fontFamily: fonts.display, fontSize: 40, lineHeight: 44 },
@@ -199,6 +233,11 @@ export const shadow = {
   s: `3px 3px 0px ${colors.shade}`,
   m: `4px 4px 0px ${colors.shade}`,
   l: `6px 6px 0px ${colors.shade}`,
+} as const;
+
+/** The one soft shadow: Check it's item sheet lifting off the receipt (everything else is hard). */
+export const softShadow = {
+  sheet: '0px -8px 30px rgba(27,31,39,0.18)',
 } as const;
 
 /** Side gutter for every screen. */

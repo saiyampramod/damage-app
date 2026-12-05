@@ -16,10 +16,11 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CircleButton } from '@/components/CircleButton';
-import { DottedBackground } from '@/components/DottedBackground';
 import { Icon } from '@/components/Icon';
 import { Txt } from '@/components/Txt';
 import { bills } from '@/data/mock';
+import { backOrHome } from '@/lib/nav';
+import { shrinkPhoto } from '@/lib/shrinkPhoto';
 import { colors, gutter, radius, shadow, stroke } from '@/theme/tokens';
 
 type Flash = 'auto' | 'on' | 'off';
@@ -148,7 +149,8 @@ export default function ScanScreen() {
     flashed.set(withTiming(0, { duration: 280 }));
     try {
       const photo = await camera.current.takePictureAsync({ quality: 0.7 });
-      if (photo?.uri) openReview({ photo: photo.uri });
+      // Small enough to send (Vercel refuses an upload over 4.5 MB): `lib/shrinkPhoto`.
+      if (photo?.uri) openReview({ photo: await shrinkPhoto(photo.uri) });
     } catch {
       say('That didn’t work. Try again');
     } finally {
@@ -159,7 +161,7 @@ export default function ScanScreen() {
   async function upload() {
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
     const asset = result.canceled ? undefined : result.assets[0];
-    if (asset) openReview({ photo: asset.uri });
+    if (asset) openReview({ photo: await shrinkPhoto(asset.uri) });
   }
 
   const showCamera = permission?.granted && focused;
@@ -167,19 +169,10 @@ export default function ScanScreen() {
 
   return (
     <View style={[styles.root, { paddingTop: insets.top + 6, paddingBottom: insets.bottom + 16 }]}>
-      <DottedBackground />
-
-      <View style={styles.top}>
-        <CircleButton size={44} accessibilityLabel="Close" onPress={() => router.back()}>
-          <Icon name="close" size={22} />
-        </CircleButton>
-        <Txt variant="title" accessibilityRole="header">
-          Snap the bill
-        </Txt>
-        <View style={styles.topSpacer} />
-      </View>
-
-      <View style={styles.camera}>
+      {/* The camera fills the whole screen, under the status bar too, and everything else sits on
+          it where it always was (the founder, 5 Dec: "the camera covers the whole screen and
+          everything that's on the screen is as is"). */}
+      <View style={[StyleSheet.absoluteFill, styles.backdrop]}>
         {showCamera ? (
           <CameraView
             ref={camera}
@@ -189,7 +182,34 @@ export default function ScanScreen() {
             onCameraReady={onReady}
           />
         ) : null}
+      </View>
 
+      <View style={styles.top}>
+        <CircleButton size={44} accessibilityLabel="Close" onPress={() => backOrHome()}>
+          <Icon name="close" size={22} />
+        </CircleButton>
+        <Txt variant="title" color={colors.onAction} accessibilityRole="header">
+          Snap the bill
+        </Txt>
+        {/* On the top line across from the close button, the same round button (the founder, 5 Dec:
+            "move the flash icon to the top right in line with the cross button"). */}
+        <CircleButton
+          size={44}
+          fill={flash === 'on' ? colors.brand : colors.paper}
+          accessibilityLabel={`Flash: ${FLASH_LABEL[flash]}. Tap to change.`}
+          onPress={() => setFlash(FLASH_NEXT[flash])}>
+          <Icon name={flash === 'off' ? 'boltOff' : 'bolt'} size={20} strokeWidth={2.4} />
+          {flash === 'auto' ? (
+            <View style={styles.autoBadge}>
+              <Txt variant="micro" color={colors.onAction}>
+                A
+              </Txt>
+            </View>
+          ) : null}
+        </CircleButton>
+      </View>
+
+      <View style={styles.camera}>
         <Corners live={live} />
 
         {asking ? (
@@ -226,25 +246,6 @@ export default function ScanScreen() {
           </View>
         ) : null}
 
-        <Pressable
-          onPress={() => setFlash(FLASH_NEXT[flash])}
-          accessibilityRole="button"
-          accessibilityLabel={`Flash: ${FLASH_LABEL[flash]}. Tap to change.`}
-          hitSlop={6}
-          style={({ pressed }) => [
-            styles.flashButton,
-            flash === 'on' && styles.flashOn,
-            pressed && styles.pressed,
-          ]}>
-          <Icon name={flash === 'off' ? 'boltOff' : 'bolt'} size={20} strokeWidth={2.4} />
-          {flash === 'auto' ? (
-            <View style={styles.autoBadge}>
-              <Txt variant="micro" color={colors.onAction}>
-                A
-              </Txt>
-            </View>
-          ) : null}
-        </Pressable>
 
         {showCamera ? <Hint text={hint.text} nonce={hint.nonce} /> : null}
 
@@ -264,8 +265,6 @@ export default function ScanScreen() {
             <Icon name="upload" size={24} strokeWidth={2.6} />
           </Pressable>
         </View>
-
-        <Animated.View pointerEvents="none" style={[styles.flash, flashStyle]} />
       </View>
 
       <Pressable
@@ -282,6 +281,9 @@ export default function ScanScreen() {
         </View>
         <Icon name="chevron" size={24} strokeWidth={2.8} />
       </Pressable>
+
+      {/* The snap's white flash, over the whole screen like the camera. */}
+      <Animated.View pointerEvents="none" style={[styles.flash, flashStyle]} />
     </View>
   );
 }
@@ -296,19 +298,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: gutter,
   },
-  /** Same width as the close button, so the title sits in the middle. */
-  topSpacer: { width: 44 },
+  /** The whole screen behind everything: the camera, or the viewfinder's dark until it's on. */
+  backdrop: { backgroundColor: colors.viewfinder },
+  /** Where the card used to be: no edge or fill now, just the frame the corners, flash and shutter sit in. */
   camera: {
     flex: 1,
     minHeight: 260,
     marginTop: 10,
     marginHorizontal: gutter,
-    borderRadius: 22,
-    borderWidth: stroke.l,
-    borderColor: colors.line,
-    backgroundColor: colors.viewfinder,
-    boxShadow: `6px 6px 0px ${colors.viewfinderShadow}`,
-    overflow: 'hidden',
   },
   corner: {
     position: 'absolute',
@@ -353,21 +350,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.brand,
   },
   chipText: { flexShrink: 1 },
-  /** Sits inside the top-right corner bracket. */
-  flashButton: {
-    position: 'absolute',
-    top: INSET + 12,
-    right: INSET + 12,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: stroke.m,
-    borderColor: colors.line,
-    backgroundColor: colors.paper,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  flashOn: { backgroundColor: colors.brand },
   autoBadge: {
     position: 'absolute',
     right: -4,

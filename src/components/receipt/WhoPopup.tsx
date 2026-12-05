@@ -5,15 +5,18 @@
  * behind each of the two.
  */
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ME } from '@/data/mock';
+import { SAME_ORIGIN, serverOrigin } from '@/data/mode';
 import { everyone, groupPeople, nameOf, openGroups, recentPeople } from '@/data/quick';
 import { billById } from '@/data/store';
+import { idle } from '@/data/sync';
 import type { Bill, PersonId } from '@/data/types';
 import { listNames } from '@/lib/format';
+import { shareText } from '@/lib/pay';
 import { colors, gutter, radius, shadow, stroke } from '@/theme/tokens';
 
 import { InviteQR, inviteCode, inviteLink } from '../group/InviteQR';
@@ -24,15 +27,19 @@ import { Txt } from '../Txt';
 
 import { BigButton, Cta, Face, SheetFoot, SheetHead } from './parts';
 
-/** The bill's link. A placeholder until the backend hands out real share links. */
-const billLink = (bill: Bill) => inviteLink(inviteCode(bill.id));
+/**
+ * The bill's link. On the web build the website serves (at /app) it's the website's own guest
+ * link, `/bills/<id>`, where anyone can tag what they had with no account. Elsewhere it's a
+ * placeholder until the backend hands out real share links.
+ */
+const billLink = (bill: Bill) =>
+  SAME_ORIGIN ? `${serverOrigin()}/bills/${bill.id}` : `https://${inviteLink(inviteCode(bill.id))}`;
 
 export async function shareBill(bill: Bill) {
-  try {
-    await Share.share({ message: `Tag what you had on ${bill.name}: https://${billLink(bill)}` });
-  } catch {
-    // The share sheet was closed or isn't available. Nothing to do.
-  }
+  // A bill made a moment ago may still be on its way to the server: wait for its real id
+  // (`rekey` swaps it in on the same object), but never long.
+  if (SAME_ORIGIN) await Promise.race([idle(), new Promise((r) => setTimeout(r, 4000))]);
+  await shareText(`Tag what you had on ${bill.name}: ${billLink(bill)}`);
 }
 
 const who = (ids: PersonId[]) => listNames(ids.map(nameOf));

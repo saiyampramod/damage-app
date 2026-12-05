@@ -4,7 +4,7 @@
  * how often (weekly, monthly, yearly, on the day you pick) and when it ends (never, after a few
  * times, or on a date). A line at the bottom says it back in words. `?id=` edits one.
  */
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
@@ -44,6 +44,7 @@ import {
 import { addQuickBill, billById, useStore } from '@/data/store';
 import type { Bill, PersonId } from '@/data/types';
 import { inr, listNames } from '@/lib/format';
+import { backOrHome } from '@/lib/nav';
 import { colors, fonts, gutter, radius, shadow, stroke } from '@/theme/tokens';
 
 const REPEATS: [Repeat, string][] = [
@@ -186,14 +187,14 @@ export default function RecurringScreen() {
     showToast(
       `${clean} saved · next ${dueText(nextDue(r))}${addNow && !ask ? ' · today’s added' : ''}`,
     );
-    router.back();
+    backOrHome();
   }
 
   function stop() {
     if (!old) return;
     stopRecurring(old.id);
     showToast(`${old.name} won’t come round again`);
-    router.back();
+    backOrHome();
   }
 
   const cta = !name.trim()
@@ -209,7 +210,7 @@ export default function RecurringScreen() {
       <DottedBackground />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <View style={[styles.head, { paddingTop: insets.top + 6 }]}>
-          <CircleButton size={44} accessibilityLabel="Close" onPress={() => router.back()}>
+          <CircleButton size={44} accessibilityLabel="Close" onPress={() => backOrHome()}>
             <Icon name="close" size={22} color={colors.ink} />
           </CircleButton>
           <Txt variant="title" accessibilityRole="header">

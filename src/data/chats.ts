@@ -47,7 +47,7 @@ function personLine(bill: Bill, p: PersonId): string {
   if (t && !group) {
     const theyPay = t.from === p;
     if (t.done) return `${name}: ${theyPay ? 'paid you' : 'you paid'} ${inr(t.amount)}`;
-    return `${name}: ${theyPay ? 'owes you' : 'you owe'} ${inr(t.amount)}`;
+    return `${name}: ${theyPay ? 'owes you' : 'you owe'} ${inr(t.amount - (t.got ?? 0))}`;
   }
   if (bill.status === 'settled') return `${name}: settled`;
   return group ? name : `${name} · ${inr(bill.total)}`;
@@ -104,6 +104,19 @@ export function chats(): Chat[] {
     });
   }
   return out;
+}
+
+/**
+ * Every bill you and this person have both been on, in a group or not: how many, what they came to
+ * in all, and the first one's day (a person's Settle up, People).
+ */
+export function together(p: PersonId): { bills: number; spent: number; since?: string } {
+  const both = bills.filter((b) => b.kind === 'bill' && b.people.includes(p) && b.people.includes(ME));
+  return {
+    bills: both.length,
+    spent: both.reduce((a, b) => a + b.total, 0),
+    since: both.reduce<string | undefined>((d, b) => (!d || b.date < d ? b.date : d), undefined),
+  };
 }
 
 export type ChatSort = 'latest' | 'money';

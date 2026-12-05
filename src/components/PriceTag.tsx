@@ -15,14 +15,26 @@ import { Txt } from './Txt';
  * owe   – you owe (white; the number in red with a −)
  * needs – the bill is waiting on you to do something (lime)
  * done  – settled or square (paper)
+ *
+ * The TONE decides the words and the number's colour. The FILL is decided by `kind` since 27 Oct
+ * (the founder's call): a bill on its own is white (cream until the founder dropped it, 15 Nov), a group lime, a recurring bill black.
+ *
+ * A group is a stack of tags (the founder's drawing, 27 Oct): two whole tags behind it, each a step
+ * higher and a step narrower, so their tops show above it as two bands (the nearer one a paler
+ * tint, the farther one white). They are full tags the tag's own size, drawn inside the same tilted
+ * box, so they tilt with it and never slide off to one side; they take no room, so a group's tag
+ * lines up with every other tag and only needs `STACK` of headroom above the row.
  */
 export type TagTone = 'owed' | 'owe' | 'needs' | 'done';
 
 /** The group a bill is in: drawn as the pass stub in small (its colour and kind icon), then its name. */
 export type TagGroup = GroupMark;
+/** What the tag is: sets its fill. */
+export type TagKind = 'bill' | 'group' | 'recur';
 
 type Props = {
   tone: TagTone;
+  kind?: TagKind;
   kicker: string;
   title: string;
   amount: string;
@@ -84,10 +96,16 @@ const TONES = {
 } as const;
 
 export const PRICE_TAG_WIDTH = 170;
+/** How far the stack behind a group's tag shows above it: give a row of tags this much headroom. */
+export const STACK = 16;
+/** Each tag behind is this much higher, and this much narrower on each side, than the one in front. */
+const STEP = STACK / 2;
+const NARROW = 9;
 
 /** A bill or a group, shown as a price tag on a string. */
 export function PriceTag({
   tone,
+  kind = 'bill',
   kicker,
   title,
   amount,
@@ -103,102 +121,143 @@ export function PriceTag({
   tilt = 0,
   width = PRICE_TAG_WIDTH,
 }: Props) {
-  const t = TONES[tone];
+  const base = TONES[tone];
+  const dark = kind === 'recur';
+  const t = {
+    ...base,
+    fill: kind === 'group' ? colors.tagGroup : dark ? colors.tagRecur : colors.tagBill,
+    text: dark ? colors.onTagRecur : colors.ink,
+    soft: dark ? colors.onTagRecurSoft : colors.inkSoft,
+    rule: dark ? colors.onTagRecur : colors.line,
+    actionFill: dark ? colors.actionOnDark : colors.action,
+    actionText: dark ? colors.onActionOnDark : colors.onAction,
+  };
   // The number says which way it goes: bright green on a black tag (coming back), red on a white
   // one (you owe). A lime tag (waiting on you) keeps its number black.
   const way =
     value === undefined || muted || tone === 'needs' || tone === 'done'
       ? t.text
-      : tone === 'owed'
-        ? colors.inOnInk
+      : dark
+        ? value >= 0 ? colors.inOnInk : colors.outOnInk
         : wayColor(value);
   const shown = people.slice(0, 3);
   const extra = people.length - shown.length;
 
   return (
-    <Smooth style={{ transform: [{ rotate: `${tilt}deg` }], opacity: muted ? 0.5 : 1 }}>
-      <Pressable
-        onPress={onPress}
-        onLongPress={onLongPress}
-        delayLongPress={450}
-        accessibilityRole="button"
-        accessibilityLabel={`${title}${group ? `, in ${group.name}` : ''}. ${amount}. ${label}.`}
-        style={({ pressed }) => [
-          styles.tag,
-          {
-            width,
-            backgroundColor: t.fill,
-            transform: [{ translateX: pressed ? 3 : 0 }, { translateY: pressed ? 3 : 0 }],
-            boxShadow: pressed ? 'none' : muted ? shadow.xs : shadow.m,
-          },
-        ]}>
-        <View style={styles.hole} />
-        <View style={styles.kicker}>
-          {group ? (
-            <>
-              <GroupBadge group={group} />
-              <Txt variant="micro" color={t.text} numberOfLines={1} style={{ flexShrink: 1 }}>
-                {group.name}
-              </Txt>
+    <Smooth
+      // A group's stack shows above the tag: the smoothing margin has to cover it too.
+      pad={kind === 'group' ? STACK + 6 : 8}
+      style={{ transform: [{ rotate: `${tilt}deg` }], opacity: muted ? 0.5 : 1 }}>
+      <View style={{ width }}>
+        {kind === 'group' ? (
+          <>
+            <View
+              pointerEvents="none"
+              style={[
+                styles.behind,
+                { top: -STEP * 2, bottom: STEP * 2, left: NARROW * 2, right: NARROW * 2, backgroundColor: colors.paper },
+              ]}
+            />
+            <View
+              pointerEvents="none"
+              style={[
+                styles.behind,
+                { top: -STEP, bottom: STEP, left: NARROW, right: NARROW, backgroundColor: colors.tagGroupSlip },
+              ]}
+            />
+          </>
+        ) : null}
+        <Pressable
+          onPress={onPress}
+          onLongPress={onLongPress}
+          delayLongPress={450}
+          accessibilityRole="button"
+          accessibilityLabel={`${title}${group ? `, in ${group.name}` : ''}. ${amount}. ${label}.`}
+          style={({ pressed }) => [
+            styles.tag,
+            {
+              width,
+              backgroundColor: t.fill,
+              transform: [{ translateX: pressed ? 3 : 0 }, { translateY: pressed ? 3 : 0 }],
+              boxShadow: pressed ? 'none' : muted ? shadow.xs : shadow.m,
+            },
+          ]}>
+          <View style={styles.hole} />
+          <View style={styles.kicker}>
+            {group ? (
+              <>
+                <GroupBadge group={group} />
+                <Txt variant="micro" color={t.text} numberOfLines={1} style={{ flexShrink: 1 }}>
+                  {group.name}
+                </Txt>
+                <Txt variant="micro" color={t.soft} numberOfLines={1}>
+                  · {kicker}
+                </Txt>
+              </>
+            ) : (
               <Txt variant="micro" color={t.soft} numberOfLines={1}>
-                · {kicker}
+                {kicker}
               </Txt>
-            </>
-          ) : (
-            <Txt variant="micro" color={t.soft} numberOfLines={1}>
-              {kicker}
-            </Txt>
-          )}
-        </View>
-        <Txt variant="card" color={t.text} numberOfLines={2} style={styles.title}>
-          {title}
-        </Txt>
-        <Txt variant="bodyLarge" color={way} style={styles.amount}>
-          {amount}
-        </Txt>
-        <Txt variant="small" color={t.text} numberOfLines={1}>
-          {label}
-        </Txt>
-        <DashedLine thickness={2} color={t.rule} style={styles.rule} />
-        <View style={styles.footer}>
-          <View style={styles.faces}>
-            {shown.map((p, i) => (
-              <View key={`${p}${i}`} style={{ marginLeft: i ? -6 : 0 }}>
-                <PersonSticker id={p} size={26} ring />
-              </View>
-            ))}
-            {extra > 0 ? (
-              <View
-                style={[
-                  styles.face,
-                  { marginLeft: -6, borderColor: tone === 'owed' ? colors.onOwed : colors.line },
+            )}
+          </View>
+          <Txt variant="card" color={t.text} numberOfLines={2} style={styles.title}>
+            {title}
+          </Txt>
+          <Txt variant="bodyLarge" color={way} style={styles.amount}>
+            {amount}
+          </Txt>
+          <Txt variant="small" color={t.text} numberOfLines={1}>
+            {label}
+          </Txt>
+          <DashedLine thickness={2} color={t.rule} style={styles.rule} />
+          <View style={styles.footer}>
+            <View style={styles.faces}>
+              {shown.map((p, i) => (
+                <View key={`${p}${i}`} style={{ marginLeft: i ? -6 : 0 }}>
+                  <PersonSticker id={p} size={26} ring />
+                </View>
+              ))}
+              {extra > 0 ? (
+                <View
+                  style={[
+                    styles.face,
+                    { marginLeft: -6, borderColor: dark ? colors.onTagRecur : colors.line },
+                  ]}>
+                  <Txt variant="micro">+{extra}</Txt>
+                </View>
+              ) : null}
+            </View>
+            {action ? (
+              <Pressable
+                onPress={onAction}
+                accessibilityRole="button"
+                accessibilityLabel={`${action}: ${title}`}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.action,
+                  { backgroundColor: t.actionFill, transform: [{ scale: pressed ? 0.96 : 1 }] },
                 ]}>
-                <Txt variant="micro">+{extra}</Txt>
-              </View>
+                <Txt variant="small" color={t.actionText} style={styles.actionText}>
+                  {action}
+                </Txt>
+              </Pressable>
             ) : null}
           </View>
-          {action ? (
-            <Pressable
-              onPress={onAction}
-              accessibilityRole="button"
-              accessibilityLabel={`${action}: ${title}`}
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.action,
-                { backgroundColor: t.actionFill, transform: [{ scale: pressed ? 0.96 : 1 }] },
-              ]}>
-              <Txt variant="small" color={t.actionText} style={styles.actionText}>
-                {action}
-              </Txt>
-            </Pressable>
-          ) : null}
-        </View>
-      </Pressable>
+        </Pressable>
+      </View>
     </Smooth>
   );
 }
 
 const styles = StyleSheet.create({
+  /** A whole tag behind a group's: placed by all four edges, so it is the tag's own size. */
+  behind: {
+    position: 'absolute',
+    borderRadius: radius.m,
+    borderWidth: stroke.m,
+    borderColor: colors.line,
+    boxShadow: shadow.xs,
+  },
   tag: {
     borderWidth: stroke.m,
     borderColor: colors.line,

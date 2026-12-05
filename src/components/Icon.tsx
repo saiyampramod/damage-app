@@ -17,6 +17,9 @@ const ICONS = {
   ],
   bills: ['M6 3h12v18l-3-2-3 2-3-2-3 2z', 'M9 8h6M9 12h6'],
   insights: ['M4 20h16M7 16v-5M12 16V6M17 16v-8'],
+  copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
+  /** A group's poster: a card with its header strip (the Groups tab). */
+  poster: ['M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'M4 9h16', 'M7.5 6.5h3'],
   bell: ['M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z', 'M10 21h4'],
   back: ['M15 5l-7 7 7 7'],
   chevron: ['M9 5l7 7-7 7'],
@@ -76,6 +79,14 @@ const ICONS = {
   ],
   drinks: ['M5 4h14l-7 8.5z', 'M12 12.5V20', 'M8 20.5h8'],
   movie: ['M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4z', 'M14 7.5v2M14 11v2M14 14.5v2'],
+  /** Bill kinds the loading screen cycles through (`receipt/ReadingScreen`). */
+  gift: [
+    'M4 11h16v9H4z',
+    'M3 7h18v4H3z',
+    'M12 7v13',
+    'M12 7C10.5 4 7 3.5 7 5.8 7 7 9.5 7 12 7zM12 7c1.5-3 5-3.5 5-1.2C17 7 14.5 7 12 7z',
+  ],
+  lipstick: ['M8 13h8v8H8z', 'M9.5 9.5h5V13h-5z', 'M10.5 9.5V5.5L13.5 3v6.5'],
   /* The bill made from a receipt ("After the scan, earlier"). */
   tag: ['M3 12V4h8l10 10-8 8z', 'M7.5 8.2v.01'],
   user: ['M12 12a4 4 0 1 0 0-8a4 4 0 1 0 0 8z', 'M4 21c.8-4 4-6 8-6s7.2 2 8 6'],
@@ -86,6 +97,15 @@ const ICONS = {
   lock: ['M7 11V8a5 5 0 0 1 10 0v3', 'M5 11h14v10H5z'],
   erase: ['M9 6h11v12H9l-5-6z', 'M13 10l4 4M17 10l-4 4'],
   tune: ['M4 7h10M18 7h2M16 5v4', 'M4 17h4M12 17h8M10 15v4'],
+  /** Delete: a bin. */
+  trash: ['M4 7h16', 'M9.5 7V4.5h5V7', 'M6.5 7l1 13h9l1-13', 'M10 11v5.5M14 11v5.5'],
+  /** Settings: a cog (the group page's top right, the founder, 12 Nov). */
+  settings: [
+    'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z',
+    'M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z',
+  ],
+  /** Leave: out through a door, the arrow going left. */
+  leave: ['M13 4h6v16h-6', 'M9 8l-4 4 4 4', 'M5 12h10'],
 } as const;
 
 export type IconName = keyof typeof ICONS;

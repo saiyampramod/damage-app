@@ -2,8 +2,12 @@
  * Activity, the bell on Home, on the example data. At the top, what needs your OK: someone says
  * they've paid you (Yes marks it received, Not yet tells them it hasn't arrived) and friend
  * requests. Under it, what happened on your bills and with your friends in the last 30 days.
+ *
+ * Live mode: only friend requests (real, from the server). Claims and the feed stay empty until
+ * the server has an activity endpoint, so nothing here is made up from the example bills.
  */
 import { ME, bills } from './mock';
+import { LIVE } from './mode';
 import { NEEDS_YOU } from './money';
 import { friendEvents, requestsIn } from './social';
 import { notify, openItems, type Item } from './store';
@@ -40,7 +44,7 @@ function firstClaims(): Claim[] {
     }));
 }
 
-let claims: Claim[] = firstClaims();
+let claims: Claim[] = LIVE ? [] : firstClaims();
 const earlier: Event[] = [];
 
 /** What happened on the example bills, worked out once from them. */
@@ -86,7 +90,7 @@ function seed() {
     }
   }
 }
-seed();
+if (!LIVE) seed();
 
 /** Confirmed or turned down here, newest first (Undo puts a confirmed one back). */
 const mine: Event[] = [];

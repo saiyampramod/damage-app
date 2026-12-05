@@ -8,8 +8,8 @@ import { useState, type ReactNode } from 'react';
 import { Modal, Platform, Pressable, StyleSheet, Switch, View } from 'react-native';
 import Animated, { ZoomIn } from 'react-native-reanimated';
 
-import { MY_CODE } from '@/data/mock';
-import { MY_LINK } from '@/data/social';
+import { myCode, myLink } from '@/data/social';
+import { useStore } from '@/data/store';
 import type { PersonId } from '@/data/types';
 import { shareText } from '@/lib/pay';
 import { colors, fonts, gutter, radius, shadow, stroke } from '@/theme/tokens';
@@ -188,11 +188,16 @@ export function StateTag({ text, done = false }: { text: string; done?: boolean 
 }
 
 export const shareMyLink = () =>
-  shareText(`Add me on Damage so we can split bills: https://${MY_LINK}\nOr type my code: ${MY_CODE}`);
+  shareText(`Add me on Damage so we can split bills: https://${myLink()}\nOr type my code: ${myCode()}`);
 
 /** Your friend code, big, with Copy; Share my link and Show my QR under it. */
 export function MyCode({ onQr }: { onQr: () => void }) {
+  // Live mode: the code comes from the server (`social.ts`) and can arrive after the first draw.
+  'use no memo';
+
+  useStore();
   const [copied, setCopied] = useState(false);
+  const MY_CODE = myCode();
   async function copy() {
     await Clipboard.setStringAsync(MY_CODE);
     setCopied(true);
@@ -223,7 +228,11 @@ export function MyCode({ onQr }: { onQr: () => void }) {
 
 /** Your QR, to be scanned in Damage by someone next to you. */
 export function MyQr({ open, onClose }: { open: boolean; onClose: () => void }) {
+  'use no memo';
+
+  useStore();
   if (!open) return null;
+  const MY_CODE = myCode();
   return (
     <Modal transparent visible animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={styles.veil} onPress={onClose} accessibilityLabel="Close">

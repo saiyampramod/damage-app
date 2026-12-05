@@ -1,496 +1,435 @@
 /**
- * A group, in the same two-tab shape as a bill (option B). Bills: who's in, what's been spent,
- * every bill with where it stands and what it means for you, and Add expense, which opens what
- * the damage button opens with the group already picked. Settle up: the group's totals, like
- * Splitwise: your balance, the payments you're part of, your totals and everyone's balance.
+ * A group (the founder's pick, 12 Nov: round 3, "G", on the "Group Page Options" canvas).
  *
- * The group's payments square whatever is still open on its revealed bills. Every bill can also be
- * cleared on its own, right on its card (the founder's rule): Pay when you owe on it (UPI, then
- * "Did it go through?" in the card), Remind and Got it when you're owed. The group's tally then
- * works itself out again without it. What you and someone already paid each other through the
- * group isn't offered again on a bill (`coveredByGroup`).
+ * On top, the group's poster as a banner in its own colour, scrolling with the page: round Back on
+ * the left; on the right everyone in it as faces on a white pill (it opens Who's in,
+ * `group/WhosInSheet`: tap someone for what's between you; Share link, QR, Add people), then Group
+ * settings (a cog, `/group/new?id=`; it was a pencil until the founder, 12 Nov: "change it to a
+ * settings button"). Its name in the poster type on at most two lines, then what the group has
+ * spent in all, always (the founder, 27 Nov: "change the number below the group name to always the
+ * total group expenditure"; it was where you stand, +₹600 / −₹453), in black like the name (the
+ * founder, 27 Nov: "keep the numbers on top in black"; a softer slate and a deep shade of the group's
+ * colour were tried). Its arrow still opens who you settle with. No Settle up button up here any
+ * more (the founder, 27 Nov: "remove the settle up button on the top"): it's at the bottom.
+ *
+ * Under it, BILLS · N, then the first `EXPANDED` (4) bills as price tags two to a row, as on the Bills tab
+ * (`PriceTag`, `tagFor` without the group's own badge, which this page already is; the button on a
+ * tag does what it does on Bills), and the rest under MORE BILLS as the Bills tab's cards (`BillLine`
+ * `card`: the mini tag, name, date and total, what it means for you and a chevron, a settled one
+ * faded; swipe one left for its Settle up). The founder, 27 Nov, with a picture of each: tags "first
+ * and then line item format". Hold any of them to move it. With none yet, a dashed Add the first bill.
+ *
+ * At the bottom, Settle up as Settle up's dark pay bar, full width, with a white "+ Add a bill" just
+ * above its right end (the founder, 30 Nov: "settle up button to be similar the reference image. But
+ * keep the add bill button"). Pay / Collect opens the pay card right here. Nothing to settle: Add a
+ * bill alone. Side by side doesn't fit a phone (a round + beside the bar cut its words to "YOU OWE
+ * 2…"); a white Add a bill beside a lime Settle up came before it. The torn receipt that used to sum the group up
+ * is gone (the founder wasn't a fan, 12 Nov).
  */
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ME } from '@/data/mock';
-import { NEEDS_YOU } from '@/data/money';
 import { nameOf } from '@/data/quick';
-import { shares } from '@/data/receipt';
-import {
-  STATUS_WORD,
-  billsIn,
-  clearable,
-  coveredByGroup,
-  receiptOf,
-  setGroupPeople,
-  total,
-  totalsOf,
-  useStore,
-} from '@/data/store';
-import type { Bill, GroupKind } from '@/data/types';
-import { inr, listNames, shortDate } from '@/lib/format';
-import { shareText } from '@/lib/pay';
-import { colors, gutter, shadow, stroke, type as typeScale } from '@/theme/tokens';
+import { billsIn, leftOn, setGroupPeople, useStore } from '@/data/store';
+import type { Bill } from '@/data/types';
+import { inr, listNames } from '@/lib/format';
+import { backOrHome } from '@/lib/nav';
+import { colors, fonts, gutter, shadow, stroke } from '@/theme/tokens';
 
-import { DashedLine } from '../DashedLine';
+import { BillLine } from '../BillLine';
+import { tagAction, tagFor } from '../billTag';
+import { DottedBackground } from '../DottedBackground';
+import { AddPeopleSheet } from '../group/AddToGroup';
+import { fitSize } from '../group/MiniPoster';
+import { MoneyCoins } from '../group/MoneyCoins';
+import { posterOf, twoLines } from '../group/posterModel';
+import { WhosInSheet } from '../group/WhosInSheet';
 import { Icon } from '../Icon';
-import { BillTag, Label } from '../ledger/parts';
+import { Label } from '../ledger/parts';
 import { MoveSheet } from '../ledger/sheets';
+import { groupSettlersOf } from '../settle/GroupSettle';
+import { buzz } from '../settle/parts';
+import { kindOf, PayPopup, type Settler } from '../settle/PayPopup';
+import { PRICE_TAG_WIDTH, PriceTag, STACK } from '../PriceTag';
 import { showToast } from '../Toast';
 import { Txt } from '../Txt';
-import { usePay } from '../v2/money';
-import { AskPay, KeyButton } from '../v2/parts';
 
-import { WhoSheet } from './WhoPopup';
+import { HeadButton } from './parts';
 
-import {
-  BigButton,
-  BottomBar,
-  Card,
-  CardLabel,
-  Chip,
-  Cta,
-  Face,
-  Frame,
-  HeadButton,
-  ShareLine,
-  SheetNote,
-  StepTabs,
-} from './parts';
-import {
-  BalanceCard,
-  BillByBill,
-  EveryoneList,
-  PaymentCard,
-  TotalsCard,
-  itemOf,
-  payWords,
-} from './SettleParts';
+/** The bottom row's height and lift, the same as Settle up's pay bar (10 + its 44 faces + 10; 14 up). */
+const DOCK_H = 64;
+const DOCK_LIFT = 14;
 
-type Tab = 'bills' | 'settle';
+/** How many of a group's bills show as price tags; the rest are cards under MORE BILLS. */
+const EXPANDED = 4;
+/** The price tags' grid, as on the Bills tab: the gap between tags, and each one's slight lean. */
+const GAP = 14;
+const TILTS = [-1, 1, 0.8, -0.8];
 
-const KIND: Record<GroupKind, [string, string]> = {
-  trip: ['Trip', 'Trip spending'],
-  outing: ['Outing', 'Group spending'],
-  monthly: ['Monthly', 'Group spending'],
-};
+/** The coins beside the name: who's in, sized by money. */
+const COINS_W = 158;
+const COINS_H = 120;
 
-/** Who paid a bill, in a few words: "Om paid", "You and Riya paid", "Nobody yet". */
-function paidBy(b: Bill): string {
-  const r = receiptOf(b.id);
-  const ids = r ? Object.keys(r.paid).filter((p) => r.paid[p] > 0) : [];
-  if (!ids.length) return 'nobody paid yet';
-  if (ids.length > 2) return `${ids.length} people paid`;
-  return `${listNames(ids.map(nameOf))} paid`;
-}
+export function GroupPage({ group, autoPay = false }: { group: Bill; autoPay?: boolean }) {
+  // The example data changes in place, so this must not be memoised by the React Compiler.
+  'use no memo';
 
-/** Where a bill in the group stands, when there's nothing on it for you to clear. */
-function stateOf(b: Bill, g: Bill): { text: string; tone: 'plain' | 'dark' | 'ok'; off: boolean } {
-  if (NEEDS_YOU.includes(b.status)) {
-    return { text: STATUS_WORD[b.status], tone: 'dark', off: false };
+  useStore();
+  const insets = useSafeAreaInsets();
+  const { width: screenW } = useWindowDimensions();
+  const [moving, setMoving] = useState<Bill | null>(null);
+  const [whoOpen, setWhoOpen] = useState(false);
+  // Add people; counting up gives the sheet a fresh key each time.
+  const [adding, setAdding] = useState(0);
+  const [addOpen, setAddOpen] = useState(false);
+
+  const p = posterOf(group);
+  const inside = billsIn(group.id);
+  const spent = inside.reduce((a, b) => a + b.total, 0);
+
+  // The bills as the Bills tab has them: price tags two to a row, then cards.
+  const tags = inside.slice(0, EXPANDED);
+  const more = inside.slice(EXPANDED);
+  const cols = Math.max(2, Math.floor((screenW - gutter * 2 + GAP) / (PRICE_TAG_WIDTH + GAP)));
+  const tagW = Math.floor((screenW - gutter * 2 - GAP * (cols - 1)) / cols);
+  const rows: Bill[][] = [];
+  for (let i = 0; i < tags.length; i += cols) rows.push(tags.slice(i, i + cols));
+  // A bill's tag names its group in the kicker; on the group's own page that says nothing new.
+  const tagOf = (b: Bill) => {
+    const t = tagFor(b);
+    return t.group ? { ...t, group: undefined, kicker: `Bill · ${t.kicker}` } : t;
+  };
+  // The name: at most two lines, split where they come out most even, each fitted to the room
+  // left of the coins.
+  const room = screenW - gutter * 2 - 4 - COINS_W - 12;
+  const nameMax = Math.min(64, Math.round((screenW - gutter * 2) * 0.19));
+  const lines = twoLines(group.name, (t) => t.length);
+
+  // Under the total, only once its arrow is tapped: who you settle with and how much, one line
+  // each, most first (the founder, 16 Nov, after Splitwise's group list). Nothing to settle: no
+  // arrow, and one line says where it stands.
+  const between = new Map<string, number>();
+  for (const t of group.transfers) {
+    const left = leftOn(t);
+    if (left < 0.5 || (t.from !== ME && t.to !== ME)) continue;
+    const other = t.from === ME ? t.to : t.from;
+    between.set(other, (between.get(other) ?? 0) + (t.from === ME ? -left : left));
   }
-  const own = b.transfers.length > 0 && b.transfers.every((t) => t.done);
-  if (own) return { text: 'Settled on its own', tone: 'ok', off: true };
-  if (g.status === 'settled') return { text: 'Settled in the group', tone: 'ok', off: true };
-  const mine = b.transfers.filter((t) => t.from === ME || t.to === ME);
-  if (mine.length && mine.every((t) => t.done)) return { text: 'Settled for you', tone: 'ok', off: true };
-  if (mine.length && mine.every((t) => t.done || coveredByGroup(b, t)))
-    return { text: 'Paid through the group', tone: 'ok', off: true };
-  return { text: 'Nothing for you to settle', tone: 'plain', off: true };
-}
+  const people = [...between].filter(([, v]) => Math.abs(v) >= 0.5).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  const [open, setOpen] = useState(false);
 
-type Payer = ReturnType<typeof usePay>;
+  const editGroup = () => router.push({ pathname: '/group/new', params: { id: group.id } });
+  const addBill = () => router.push({ pathname: '/add', params: { group: group.id } });
+  // Settle up, drawn as Settle up's dark pay bar: who you owe in the group's tally, or who owes
+  // you, and Pay / Collect opens the pay card right here, on whoever you owe most.
+  const list = groupSettlersOf(group);
+  const first = (k: 'owe' | 'owed') => list.findIndex((x) => kindOf(x) === k);
+  const home = first('owe') >= 0 ? first('owe') : Math.max(0, first('owed'));
+  const [pop, setPop] = useState({ open: false, index: home });
+  const openAdd = () => {
+    setWhoOpen(false);
+    setAdding((n) => n + 1);
+    setAddOpen(true);
+  };
+
+  // ?pay=1 (an old link) goes straight to its Settle up, the pay card open on whoever you owe.
+  const toPay = group.transfers.filter((t) => t.from === ME).reduce((a, t) => a + leftOn(t), 0);
+  const payee = group.transfers.find((t) => t.from === ME && leftOn(t) >= 0.5)?.to;
+  const started = useRef(false);
+  useEffect(() => {
+    if (!autoPay || started.current || toPay < 0.5) return;
+    started.current = true;
+    router.push(payee ? `/settle?bill=${group.id}&person=${payee}` : `/settle?bill=${group.id}`);
+  });
+
+  return (
+    <View style={{ flex: 1 }}>
+      <DottedBackground />
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
+        showsVerticalScrollIndicator={false}>
+        <View style={[styles.banner, { backgroundColor: p.tint, paddingTop: insets.top + 8 }]}>
+          <View style={styles.bannerTop}>
+            <HeadButton icon="back" label="Back" onPress={backOrHome} />
+            <HeadButton icon="settings" label="Group settings" onPress={editGroup} />
+          </View>
+          <View style={styles.nameRow}>
+            <View accessible accessibilityRole="header" accessibilityLabel={group.name} style={styles.name}>
+              {lines.map((line, i) => {
+                const size = fitSize(line, nameMax, room);
+                return (
+                  <Txt
+                    key={i}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.4}
+                    style={[styles.nameLine, { fontSize: size, lineHeight: Math.round(size * 0.92) }]}>
+                    {line}
+                  </Txt>
+                );
+              })}
+            </View>
+            {/* Who's in, as coins sized by money; it opens Who's in (the founder, 16 Nov). */}
+            <MoneyCoins group={group} width={COINS_W} height={COINS_H} onPress={() => setWhoOpen(true)} />
+          </View>
+          <View style={styles.bannerFoot}>
+            {/* What the group has spent, with an arrow: tap it for who you settle with. */}
+            <Pressable
+              onPress={() => setOpen(!open)}
+              disabled={!people.length}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: open }}
+              accessibilityLabel={`${inr(spent)} spent.${people.length ? ` ${open ? 'Hide' : 'Show'} who you settle with` : ` ${p.say}`}`}
+              style={({ pressed }) => [styles.stand, pressed && { opacity: 0.6 }]}>
+              {/* Softer than the name on the group's colour, so the name leads (the founder, 27 Nov). */}
+              <Txt numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[styles.amount, { color: colors.ink }]}>
+                {inr(spent)}
+              </Txt>
+              {people.length ? (
+                <View style={[styles.arrow, open && { transform: [{ rotate: '180deg' }] }]}>
+                  <Icon name="down" size={24} strokeWidth={3} color={colors.ink} />
+                </View>
+              ) : null}
+            </Pressable>
+          </View>
+          {open ? (
+            <View style={styles.details}>
+              {people.map(([id, v]) => (
+                <Txt key={id} numberOfLines={1} style={styles.detail}>
+                  {v > 0 ? `${nameOf(id)} owes you ` : `You owe ${nameOf(id)} `}
+                  <Txt style={[styles.detailAmount, { color: v > 0 ? colors.inText : colors.outText }]}>
+                    {inr(Math.abs(v))}
+                  </Txt>
+                </Txt>
+              ))}
+            </View>
+          ) : !people.length ? (
+            <Txt numberOfLines={1} style={[styles.detail, styles.details]}>
+              {p.say}
+            </Txt>
+          ) : null}
+        </View>
+
+        <View style={styles.billsHead}>
+          <Txt variant="eyebrow" color={colors.inkHint} accessibilityRole="header">
+            {`BILLS · ${inside.length}`}
+          </Txt>
+        </View>
+        {/* The first four as price tags, the rest as cards (the founder, 27 Nov). */}
+        {rows.length ? (
+          <View style={styles.grid}>
+            {rows.map((r, ri) => (
+              <View key={r[0].id} style={styles.gridRow}>
+                {r.map((b, ci) => (
+                  <PriceTag
+                    key={b.id}
+                    {...tagOf(b)}
+                    title={b.name}
+                    width={tagW}
+                    tilt={TILTS[(ri * cols + ci) % TILTS.length]}
+                    onPress={() => router.push(`/bill/${b.id}`)}
+                    onLongPress={() => setMoving(b)}
+                    onAction={() => tagAction(b)}
+                  />
+                ))}
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {more.length ? (
+          <View style={styles.more}>
+            <Label text="More bills" aside={String(more.length)} />
+            <View style={{ marginTop: 10 }}>
+              {more.map((b) => (
+                <BillLine key={b.id} bill={b} card swipeToSettle onLongPress={() => setMoving(b)} />
+              ))}
+            </View>
+          </View>
+        ) : null}
+        {!inside.length ? (
+          <Pressable
+            onPress={addBill}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.addCard, pressed && { backgroundColor: colors.pressed }]}>
+            <Icon name="plus" size={18} strokeWidth={2.8} color={colors.ink} />
+            <Txt variant="label" style={{ fontSize: 15 }}>
+              Add the first bill
+            </Txt>
+          </Pressable>
+        ) : null}
+      </ScrollView>
+
+      {/* Add a bill and a short Settle up, side by side (the founder, 30 Nov). It steps aside while
+          the pay card is up, as the pay bar does. */}
+      {pop.open ? null : (
+        <View style={[styles.dock, { bottom: insets.bottom + DOCK_LIFT }]} pointerEvents="box-none">
+          <BottomDock list={list} onAdd={addBill} onPay={() => setPop({ open: true, index: home })} />
+        </View>
+      )}
+      {pop.open ? (
+        <PayPopup
+          list={list}
+          initialIndex={pop.index}
+          onIndex={(i) => setPop((x) => ({ ...x, index: i }))}
+          onClose={() => setPop((x) => ({ ...x, open: false }))}
+        />
+      ) : null}
+
+      <MoveSheet bill={moving} onClose={() => setMoving(null)} />
+      <WhosInSheet open={whoOpen} group={group} onAddPeople={openAdd} onClose={() => setWhoOpen(false)} />
+      <AddPeopleSheet
+        key={adding}
+        open={addOpen}
+        group={group}
+        onAdd={(ids) => {
+          setAddOpen(false);
+          setGroupPeople(group, [...group.people, ...ids]);
+          showToast(`${listNames(ids.map(nameOf))} added to ${group.name}`);
+        }}
+        onClose={() => setAddOpen(false)}
+      />
+    </View>
+  );
+}
 
 /**
- * One bill in the group: what it was and what it means for you. You owe on it: Pay (opens UPI,
- * then asks "Did it go through?" right here). You're owed: just the amount, no buttons (the
- * founder dropped Remind and Got it here; reminding and marking paid live on Settle up).
+ * The bottom of a group (the founder's pick, 30 Nov, the first of four side-by-side options): Add a
+ * bill and Settle up side by side, Add a bill only as wide as its words and Settle up the rest, both at the measurements of Settle up's pay bar
+ * (`settle/PayPopup` `PayBar`) so they match across the app: 64 tall, 22 corners, its hard shadow,
+ * 14 above the safe area, its type. Add a bill is white with the app's outline. Settle up is that bar
+ * shortened: "YOU OWE" (or "OWED TO YOU"), the total, and a round lime arrow the size of the bar's
+ * faces; it opens the pay card here. Nothing to settle: Add a bill alone, the whole row.
  */
-function BillCard({
-  bill,
-  group,
-  onLong,
-  payer,
-}: {
-  bill: Bill;
-  group: Bill;
-  onLong: () => void;
-  payer: Payer;
-}) {
-  // Reads the example data, which changes in place: not memoised by the React Compiler.
-  'use no memo';
-  const open = NEEDS_YOU.includes(bill.status);
-  const n = bill.mine ?? 0;
-  const items = open ? [] : clearable(bill);
-  const owe = items.filter((i) => i.amount < 0);
-  const st = stateOf(bill, group);
-  const asking = payer.asking && payer.asking.items.some((i) => i.bill.id === bill.id) ? payer.asking : null;
-  // What's left for you to clear on it (some of it may already be paid through the group).
-  const left = items.length ? total(items) : n;
+function BottomDock({ list, onAdd, onPay }: { list: Settler[]; onAdd: () => void; onPay: () => void }) {
+  const owe = list.filter((s) => kindOf(s) === 'owe');
+  const rows = owe.length ? owe : list.filter((s) => kindOf(s) === 'owed');
+  const paying = owe.length > 0;
+  const total = rows.reduce((t, s) => t + s.amount, 0);
+  const who = rows.length === 1 ? nameOf(rows[0].person) : `${rows.length} people`;
+  const say = paying ? `You owe ${who} ${inr(total)}. Pay` : `${who} ${rows.length === 1 ? 'owes' : 'owe'} you ${inr(total)}. Collect`;
   return (
-    <View style={[styles.bill, !items.length && st.off && styles.billOff]}>
+    <View style={styles.dockRow}>
       <Pressable
-        onPress={() => router.push(`/bill/${bill.id}`)}
-        onLongPress={onLong}
+        onPress={onAdd}
         accessibilityRole="button"
-        accessibilityLabel={`${bill.name}, ${inr(bill.total)}, ${items.length ? (n < 0 ? 'you owe' : 'you get back') : st.text}`}
-        style={({ pressed }) => [styles.billRow, pressed && { opacity: 0.8 }]}>
-        <BillTag tone={open ? 'needs' : n > 0 ? 'owed' : 'owe'} />
-        <View style={styles.grow}>
-          <Txt variant="rowTitle" numberOfLines={1}>
-            {bill.name}
-          </Txt>
-          <Txt variant="rowSub" color={colors.inkHint} numberOfLines={1}>
-            {shortDate(new Date(bill.date))} · {inr(bill.total)} · {paidBy(bill)}
-          </Txt>
-          {items.length ? null : (
-            <View style={styles.chipRow}>
-              <Chip text={st.text} tone={st.tone} />
-            </View>
-          )}
-        </View>
-        {open ? null : !items.length && st.off ? (
-          <Txt variant="rowTitle" color={colors.inkMuted}>
-            Settled
-          </Txt>
-        ) : (
-          <View style={styles.billRight}>
-            <Txt variant="rowTitle">{inr(left)}</Txt>
-            <Txt
-              variant="micro"
-              color={left < 0 ? colors.outText : left > 0 ? colors.ink : colors.inkHint}
-              style={{ fontSize: 12 }}>
-              {left < 0 ? 'you owe' : left > 0 ? 'you get back' : 'square'}
+        style={({ pressed }) => [styles.addBtn, !rows.length && { width: '100%' }, pressed && styles.pressed]}>
+        <Icon name="plus" size={18} strokeWidth={2.8} color={colors.ink} />
+        <Txt variant="label" numberOfLines={1} style={{ fontSize: 16 }}>
+          Add a bill
+        </Txt>
+      </Pressable>
+      {rows.length ? (
+        <Pressable
+          onPress={() => {
+            buzz('tap');
+            onPay();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={say}
+          style={({ pressed }) => [styles.settleBtn, pressed && { opacity: 0.92 }]}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Txt variant="eyebrow" color={colors.onOwedSoft} numberOfLines={1}>
+              {paying ? 'YOU OWE' : 'OWED TO YOU'}
+            </Txt>
+            <Txt variant="amount" color={colors.onAction} numberOfLines={1} style={{ fontSize: 22, lineHeight: 28 }}>
+              {inr(total)}
             </Txt>
           </View>
-        )}
-        <Icon name="chevron" size={18} strokeWidth={2.6} color={colors.inkHint} />
-      </Pressable>
-      {asking ? (
-        <View style={styles.billAsk}>
-          <AskPay person={asking.person} amount={asking.amount} onNo={payer.notYet} onYes={payer.yes} />
-        </View>
-      ) : owe.length ? (
-        <View style={styles.billActs}>
-          <KeyButton
-            dark
-            label={`Pay ${inr(-total(owe))}`}
-            accessibilityLabel={`Pay ${inr(-total(owe))} for ${bill.name}`}
-            onPress={() => payer.pay(owe)}
-          />
-        </View>
+          <View style={styles.payArrow}>
+            <Icon name="arrow" size={20} strokeWidth={2.8} color={colors.ink} />
+          </View>
+        </Pressable>
       ) : null}
     </View>
   );
 }
 
-export function GroupPage({
-  group,
-  autoPay = false,
-  tab: first = 'bills',
-}: {
-  group: Bill;
-  autoPay?: boolean;
-  tab?: Tab;
-}) {
-  // The example data changes in place, so this must not be memoised by the React Compiler.
-  'use no memo';
-
-  useStore();
-  const [tab, setTab] = useState<Tab>(first);
-  const [moving, setMoving] = useState<Bill | null>(null);
-  // Opens Add people; counting up gives the sheet a fresh key each time.
-  const [adding, setAdding] = useState(0);
-  const [addOpen, setAddOpen] = useState(false);
-  const payer = usePay();
-  const { asking, pay, yes, notYet } = payer;
-
-  const inside = billsIn(group.id);
-  const revealed = inside.filter((b) => !NEEDS_YOU.includes(b.status));
-  const stillOpen = inside.filter((b) => NEEDS_YOU.includes(b.status));
-  const onOwn = revealed.filter((b) => b.transfers.length && b.transfers.every((t) => t.done));
-  const spent = inside.reduce((a, b) => a + b.total, 0);
-  const counted = revealed.reduce((a, b) => a + b.total, 0);
-  const totals = totalsOf(group);
-  const mine = totals.get(ME) ?? { paid: 0, share: 0, made: 0, got: 0, balance: 0 };
-  const xs = group.transfers;
-  const yours = xs.filter((t) => t.from === ME || t.to === ME);
-  const left = yours.filter((t) => !t.done).length;
-  const [kindWord, spentWord] = KIND[group.groupKind ?? 'outing'];
-  const addExpense = () => router.push({ pathname: '/add', params: { group: group.id } });
-
-  // Pay on a group's tag (?pay=1) opens Settle up and starts paying.
-  const started = useRef(false);
-  useEffect(() => {
-    if (!autoPay || started.current) return;
-    const owe = yours.find((t) => !t.done && t.from === ME);
-    if (!owe) return;
-    started.current = true;
-    setTab('settle');
-    pay([itemOf(group, owe)]);
-  });
-
-  async function shareTally() {
-    const open = xs.filter((t) => !t.done);
-    if (!open.length) return showToast('Nothing left to settle');
-    const lines = open.map((t) => `• ${payWords(t)} ${inr(t.amount)}`).join('\n');
-    await shareText(`${group.name} on Damage, who pays whom:\n${lines}`);
-  }
-
-  const bar =
-    tab === 'bills' ? (
-      <BottomBar>
-        <BigButton label="Add expense" icon="plus" height={54} onPress={addExpense} />
-        <Cta label="Settle up" icon="arrow" onPress={() => setTab('settle')} />
-      </BottomBar>
-    ) : (
-      <BottomBar>
-        <BigButton label="Share who pays whom" icon="upload" height={54} onPress={shareTally} />
-      </BottomBar>
-    );
-
-  return (
-    <Frame
-      title={tab === 'bills' ? 'Bills' : 'Settle up'}
-      right={<HeadButton icon="plus" label="Add expense" onPress={addExpense} />}
-      bar={bar}
-      overlay={
-        <>
-          <MoveSheet bill={moving} onClose={() => setMoving(null)} />
-          <WhoSheet
-            key={adding}
-            open={addOpen}
-            mode="people"
-            bill={group}
-            onDone={(_, ids) => {
-              setAddOpen(false);
-              const before = group.people.length;
-              const stay = setGroupPeople(group, ids);
-              const added = group.people.length - before;
-              if (stay.length) {
-                showToast(
-                  `${listNames(stay.map(nameOf))} ${stay.length === 1 ? 'stays' : 'stay'}: on a bill in it`,
-                );
-              } else if (added > 0) {
-                showToast(`${added} ${added === 1 ? 'person' : 'people'} added to ${group.name}`);
-              }
-            }}
-            onClose={() => setAddOpen(false)}
-          />
-        </>
-      }>
-      <View style={styles.name}>
-        <Txt style={styles.nameText} accessibilityRole="header">
-          {group.name}
-        </Txt>
-        <Chip text={`${kindWord} · ${group.people.length} people`} />
-      </View>
-      <StepTabs<Tab>
-        steps={[
-          ['bills', 'Bills', false],
-          ['settle', 'Settle up', group.status === 'settled'],
-        ]}
-        value={tab}
-        onChange={setTab}
-        label="Bills or settle up"
-      />
-
-      {tab === 'bills' ? (
-        <>
-          <Card>
-            <CardLabel text="Who’s in" />
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.people}>
-              {group.people.map((p) => (
-                <View key={p} style={styles.person}>
-                  <View>
-                    <Face id={p} size={46} />
-                    {p === ME ? <View style={styles.meDot} /> : null}
-                  </View>
-                  <Txt variant="small" color={colors.inkSoft} numberOfLines={1}>
-                    {nameOf(p)}
-                  </Txt>
-                </View>
-              ))}
-              <Pressable
-                onPress={() => {
-                  setAdding((n) => n + 1);
-                  setAddOpen(true);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Add someone to the group"
-                style={styles.person}>
-                <View style={styles.addBig}>
-                  <Icon name="peoplePlus" size={20} color={colors.ink} />
-                </View>
-                <Txt variant="small" color={colors.inkSoft}>
-                  Add
-                </Txt>
-              </Pressable>
-            </ScrollView>
-          </Card>
-          <View style={styles.total}>
-            <Icon name="bills" size={18} color={colors.ink} />
-            <Txt variant="label" style={styles.totalLabel}>
-              SPENT TOGETHER
-            </Txt>
-            <DashedLine kind="dotted" thickness={2} style={styles.leader} />
-            <Txt variant="bodyStrong">{inr(spent)}</Txt>
-          </View>
-          <Label text={`Bills · ${inside.length}`} />
-          {inside.map((b) => (
-            <BillCard key={b.id} bill={b} group={group} onLong={() => setMoving(b)} payer={payer} />
-          ))}
-          <Pressable
-            onPress={addExpense}
-            accessibilityRole="button"
-            style={({ pressed }) => [styles.addCard, pressed && { backgroundColor: colors.pressed }]}>
-            <Icon name="plus" size={18} strokeWidth={2.8} color={colors.ink} />
-            <Txt variant="label" style={{ fontSize: 15 }}>
-              Add expense
-            </Txt>
-          </Pressable>
-        </>
-      ) : !revealed.length ? (
-        <View style={{ marginTop: 16 }}>
-          <SheetNote>
-            Nothing to settle yet. Bills show up here once each one has had its “What’s the damage?”.
-          </SheetNote>
-        </View>
-      ) : (
-        <>
-          <BalanceCard balance={mine.balance} transfers={xs} />
-          {stillOpen.length ? (
-            <Txt variant="label" style={styles.note}>
-              {listNames(stillOpen.map((b) => b.name))} {stillOpen.length === 1 ? 'is' : 'are'} still
-              open, so {stillOpen.length === 1 ? 'it isn’t' : 'they aren’t'} in these totals yet.
-            </Txt>
-          ) : null}
-          {onOwn.length ? (
-            <Txt variant="label" style={styles.note}>
-              {listNames(onOwn.map((b) => b.name))} {onOwn.length === 1 ? 'was' : 'were'} settled
-              on {onOwn.length === 1 ? 'its' : 'their'} own.
-            </Txt>
-          ) : null}
-
-          <Label text="To settle" aside={yours.length ? `${left} left for you` : undefined} />
-          {yours.length ? (
-            yours.map((t) => {
-              const it = itemOf(group, t);
-              return (
-                <PaymentCard
-                  key={`${t.from}:${t.to}:${t.amount}`}
-                  item={it}
-                  asking={!!asking?.items.some((i) => i.transfer === t)}
-                  onPay={() => pay([it])}
-                  onYes={yes}
-                  onNotYet={notYet}
-                  why={<BillByBill group={group} person={ME} highlight={t} />}
-                />
-              );
-            })
-          ) : (
-            <SheetNote>Nothing for you to settle in this group.</SheetNote>
-          )}
-
-          <Label text="Your totals" />
-          <TotalsCard
-            spentLabel={spentWord}
-            spent={counted}
-            totals={mine}
-            breakdown={
-              <>
-                {revealed.map((b) => {
-                  const r = receiptOf(b.id);
-                  const v = r ? (shares(r, b.people).total[ME] ?? 0) : 0;
-                  return <ShareLine key={b.id} label={b.name} value={inr(v)} />;
-                })}
-                <ShareLine total label="Your share" value={inr(mine.share)} />
-              </>
-            }
-          />
-
-          <Label
-            text="Everyone’s balance"
-            aside={`${xs.length} ${xs.length === 1 ? 'payment' : 'payments'}`}
-          />
-          <EveryoneList
-            people={group.people}
-            totals={totals}
-            transfers={xs}
-            detail={(p) => <BillByBill group={group} person={p} payments={false} />}
-          />
-        </>
-      )}
-    </Frame>
-  );
-}
-
 const styles = StyleSheet.create({
-  grow: { flex: 1, minWidth: 0, gap: 3 },
-  name: { marginHorizontal: 20, gap: 6, alignItems: 'flex-start' },
-  nameText: { ...typeScale.amount, lineHeight: 36 },
-  people: { gap: 12, paddingTop: 10, paddingBottom: 2, paddingHorizontal: 2 },
-  person: { alignItems: 'center', gap: 5, minWidth: 52 },
-  meDot: {
-    position: 'absolute',
-    right: -1,
-    bottom: -1,
-    width: 15,
-    height: 15,
-    borderRadius: 8,
-    borderWidth: stroke.s,
-    borderColor: colors.line,
-    backgroundColor: colors.highlight,
+  banner: {
+    paddingHorizontal: gutter,
+    paddingBottom: 20,
+    borderBottomWidth: stroke.l,
+    borderBottomColor: colors.line,
+    marginBottom: 6,
   },
-  addBig: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: stroke.s,
-    borderStyle: 'dashed',
+  bannerTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
+  /** The name on the left, the coins in the room beside it. */
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  /**
+   * The bottom row, at Settle up's pay bar measurements (`settle/PayPopup`: its sides, 64 tall, 22
+   * corners, the hard shadow): Add a bill and Settle up side by side.
+   */
+  dock: { position: 'absolute', left: gutter, right: gutter },
+  dockRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  // Not the same size (the founder, 30 Nov: "Maybe dont keep them the same size"): Add a bill only as
+  // wide as its words, Settle up takes the rest, for the money.
+  addBtn: {
+    paddingHorizontal: 18,
+    height: DOCK_H,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 22,
+    borderWidth: stroke.m,
     borderColor: colors.line,
     backgroundColor: colors.paper,
+    boxShadow: shadow.m,
+  },
+  settleBtn: {
+    flex: 1,
+    minWidth: 0,
+    height: DOCK_H,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingLeft: 16,
+    paddingRight: 10,
+    borderRadius: 22,
+    backgroundColor: colors.action,
+    boxShadow: shadow.m,
+  },
+  /** The lime arrow: the size of the pay bar's faces, so it sits 10 in like they do. */
+  payArrow: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.brand,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  total: {
+  /** MORE BILLS, under the tags. */
+  more: { marginTop: 14 },
+  /** The Bills tab's grid of price tags. */
+  grid: { paddingHorizontal: gutter, paddingTop: 0, paddingBottom: 6, gap: 22 },
+  // Every row keeps the slips' headroom, as on the Bills tab.
+  gridRow: { flexDirection: 'row', gap: GAP, alignItems: 'flex-end', paddingTop: STACK },
+  /** BILLS · N, on the line Label would draw (its margins). */
+  billsHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: 12,
-    marginHorizontal: gutter,
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    borderWidth: stroke.s,
-    borderColor: colors.line,
-    borderRadius: 16,
-    backgroundColor: colors.paper,
+    justifyContent: 'space-between',
+    marginTop: 24,
+    marginBottom: 8,
+    marginHorizontal: 20,
+    minHeight: 24,
   },
-  totalLabel: { fontSize: 13, letterSpacing: 0.8 },
-  leader: { flex: 1, marginTop: 6, marginHorizontal: 4 },
-  bill: {
-    marginHorizontal: gutter,
-    marginBottom: 12,
-    paddingVertical: 12,
-    paddingLeft: 12,
-    paddingRight: 10,
-    borderWidth: stroke.s,
-    borderColor: colors.line,
-    borderRadius: 18,
-    backgroundColor: colors.paper,
-    boxShadow: shadow.s,
-  },
-  billRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  billActs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10, marginLeft: 52 },
-  billAsk: { marginTop: 10 },
-  billOff: { boxShadow: 'none', borderColor: colors.chipEdge },
-  chipRow: { flexDirection: 'row', marginTop: 2 },
-  billRight: { alignItems: 'flex-end', gap: 2 },
+  name: { flex: 1, minWidth: 0, alignItems: 'flex-start' },
+  nameLine: { fontFamily: fonts.poster, color: colors.ink },
+  bannerFoot: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 },
+  stand: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  // Sits low, on the amount's baseline, like a letter after it (the founder, 16 Nov: "in line with the
+  // text"): the chevron's tip lands where the digits end.
+  arrow: { width: 28, height: 28, alignSelf: 'flex-end', marginBottom: -2, alignItems: 'center', justifyContent: 'center' },
+  details: { marginTop: 10, gap: 6 },
+  detail: { fontFamily: fonts.bodyBold, fontSize: 15, lineHeight: 20, color: colors.ink },
+  detailAmount: { fontFamily: fonts.bodyHeavy },
+  amount: { flexShrink: 1, fontFamily: fonts.poster, fontSize: 52, lineHeight: 50 },
   pressed: { transform: [{ translateX: 2 }, { translateY: 2 }], boxShadow: 'none' },
   addCard: {
     flexDirection: 'row',
@@ -499,21 +438,11 @@ const styles = StyleSheet.create({
     gap: 8,
     height: 54,
     marginHorizontal: gutter,
-    marginBottom: 12,
+    marginTop: 4,
     borderWidth: stroke.s,
     borderStyle: 'dashed',
     borderColor: colors.line,
     borderRadius: 18,
     backgroundColor: colors.paper,
-  },
-  note: {
-    marginTop: 12,
-    marginHorizontal: gutter,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    backgroundColor: colors.highlightSoft,
-    color: colors.inkSoft,
-    fontSize: 13,
   },
 });

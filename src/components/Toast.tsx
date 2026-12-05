@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, radius } from '@/theme/tokens';
 
+import { ToastLayer } from './ToastLayer';
 import { Txt } from './Txt';
 
 type Msg = { id: number; text: string; undo?: () => void; lift: number };
@@ -62,33 +63,35 @@ export function ToastHost() {
 
   if (!msg) return null;
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <Animated.View
-        key={msg.id}
-        entering={FadeInDown.duration(180)}
-        exiting={FadeOut.duration(160)}
-        accessibilityLiveRegion="polite"
-        accessibilityRole="alert"
-        style={[styles.toast, { bottom: insets.bottom + msg.lift }]}>
-        <Txt variant="label" color={colors.onAction} style={styles.text}>
-          {msg.text}
-        </Txt>
-        {msg.undo ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Undo"
-            hitSlop={10}
-            onPress={() => {
-              msg.undo?.();
-              hideToast();
-            }}>
-            <Txt variant="label" color={colors.go} style={styles.undo}>
-              Undo
-            </Txt>
-          </Pressable>
-        ) : null}
-      </Animated.View>
-    </View>
+    <ToastLayer>
+      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+        <Animated.View
+          key={msg.id}
+          entering={FadeInDown.duration(180)}
+          exiting={FadeOut.duration(160)}
+          accessibilityLiveRegion="polite"
+          accessibilityRole="alert"
+          style={[styles.toast, { bottom: insets.bottom + msg.lift }]}>
+          <Txt variant="label" color={colors.onAction} style={styles.text}>
+            {msg.text}
+          </Txt>
+          {msg.undo ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Undo"
+              hitSlop={10}
+              onPress={() => {
+                msg.undo?.();
+                hideToast();
+              }}>
+              <Txt variant="label" color={colors.go} style={styles.undo}>
+                Undo
+              </Txt>
+            </Pressable>
+          ) : null}
+        </Animated.View>
+      </View>
+    </ToastLayer>
   );
 }
 

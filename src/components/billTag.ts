@@ -14,11 +14,13 @@ import { namesOf, sendNudge } from '@/lib/pay';
 import { KIND_ICON } from './group/kinds';
 import type { MiniTone } from './ledger/parts';
 import { signed } from './money/Signed';
-import type { TagGroup, TagTone } from './PriceTag';
+import type { TagGroup, TagKind, TagTone } from './PriceTag';
 import { showToast } from './Toast';
 
 export type TagModel = {
   tone: TagTone;
+  /** Sets the fill: white bill, lime group, black recurring (no cream since 15 Nov). */
+  kind: TagKind;
   /** Settled: faded, no button. */
   muted?: boolean;
   kicker: string;
@@ -51,13 +53,14 @@ export function tagFor(bill: Bill): TagModel {
   const group = bill.groupId ? billById(bill.groupId) : undefined;
   return {
     ...tagModel(bill, group),
+    kind: bill.kind === 'group' ? 'group' : 'bill',
     group: group
       ? { name: group.name, color: groupColor(group), icon: KIND_ICON[group.groupKind ?? 'outing'] }
       : undefined,
   };
 }
 
-function tagModel(bill: Bill, group: Bill | undefined): TagModel {
+function tagModel(bill: Bill, group: Bill | undefined): Omit<TagModel, 'kind'> {
   const when = ageLabel(bill.date);
   // A bill in a group: the group's name takes the place of "Bill" (the tag draws it, with its badge).
   const kicker =
@@ -153,7 +156,10 @@ export async function tagAction(bill: Bill) {
     return;
   }
   if (t.action === 'Pay') {
-    router.push(`/bill/${bill.id}?pay=1`);
+    // Its Settle up with the pay card open on whoever you owe (the founder, 20 Nov: every Pay opens
+    // the pay card), a bill's and a group's alike.
+    const payee = bill.transfers.find((x) => x.from === ME && !x.done)?.to;
+    router.push(payee ? `/settle?bill=${bill.id}&person=${payee}` : `/settle?bill=${bill.id}`);
     return;
   }
   router.push(`/bill/${bill.id}`);

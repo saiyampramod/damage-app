@@ -11,6 +11,7 @@ import { Disc } from '@/components/quick/parts';
 import { QuickBill } from '@/components/quick/QuickBill';
 import { Txt } from '@/components/Txt';
 import { CATEGORIES, groupById, type CategoryId } from '@/data/quick';
+import { backOrHome } from '@/lib/nav';
 import { colors, fonts, gutter, radius, shadow, stroke } from '@/theme/tokens';
 
 /**
@@ -47,7 +48,7 @@ export default function AddScreen() {
         contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 28 }}
         showsVerticalScrollIndicator={false}>
         <View style={styles.top}>
-          <CircleButton size={44} accessibilityLabel="Close" onPress={() => router.back()}>
+          <CircleButton size={44} accessibilityLabel="Close" onPress={() => backOrHome()}>
             <Icon name="close" size={22} color={colors.ink} />
           </CircleButton>
         </View>

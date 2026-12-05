@@ -32,7 +32,11 @@ assert.equal(r.tax, 117, 'GST as printed');
 
 // A percentage follows the items: 5% GST on a new ₹100 line is ₹5 more; a fixed amount stays put.
 {
-  const t = { ...r, lines: [...r.lines, { ...r.lines[0], id: 'x', price: 100 }], rates: { tax: 5, service: 10 } };
+  const t = {
+    ...r,
+    lines: [...r.lines, { ...r.lines[0], id: 'x', price: 100 }],
+    rates: { tax: 5, service: 10 },
+  };
   followRates(t);
   assert.equal(t.tax, 122, '5% of 2,440');
   assert.equal(t.service, 244, '10% of 2,440');
@@ -113,5 +117,56 @@ assert.deepEqual(Object.keys(left.lines.find((l) => l.name === 'Nachos').tags), 
 
 assert.deepEqual(evenWhole(4, 3), [2, 1, 1]);
 assert.deepEqual(evenWhole(2, 4), [1, 1, 0, 0]);
+
+// The server's rules (bill-split src/lib/money.ts and split.ts), so the app and the website agree.
+// The spare rupee goes to whoever was rounded down most, ties to the earlier seat: ₹6,200 for six.
+const six = ['a', 'b', 'c', 'd', 'e', 'f'];
+const dinner = {
+  lines: [
+    {
+      id: 'x',
+      name: 'Dinner',
+      qty: 1,
+      price: 6200,
+      mode: 'even',
+      tags: Object.fromEntries(six.map((p) => [p, 1 / 6])),
+    },
+  ],
+  tax: 0,
+  service: 0,
+  discount: 0,
+  paid: { a: 6200 },
+};
+assert.deepEqual(
+  six.map((p) => shares(dinner, six).total[p]),
+  [1034, 1034, 1033, 1033, 1033, 1033],
+);
+
+// A cab rides on the bill but carries none of the restaurant's GST: Om, who had only the cab,
+// pays exactly the cab, and Me pays all ₹50 of GST on the food.
+const night = {
+  lines: [
+    { id: 'f', name: 'Food', qty: 1, price: 1000, mode: 'even', tags: { me: 1 } },
+    { id: 'c', name: 'Cab', qty: 1, price: 300, mode: 'even', extra: true, tags: { om: 1 } },
+  ],
+  tax: 50,
+  service: 0,
+  discount: 0,
+  paid: { me: 1350 },
+};
+assert.deepEqual(shares(night, ['me', 'om']).total, { me: 1050, om: 300 });
+
+// A share doesn't move as other people tag: GST is in proportion to the whole receipt.
+const half = {
+  lines: [
+    { id: 'p', name: 'Pizza', qty: 1, price: 500, mode: 'even', tags: { me: 1 } },
+    { id: 'q', name: 'Pasta', qty: 1, price: 500, mode: 'even', tags: {} },
+  ],
+  tax: 100,
+  service: 0,
+  discount: 0,
+  paid: {},
+};
+assert.equal(shares(half, ['me', 'om']).total.me, 550, 'my share before Om tags the pasta');
 
 console.log('receipt maths: all good');

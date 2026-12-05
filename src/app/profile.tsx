@@ -1,7 +1,9 @@
 /**
  * Profile: your name, your friend code (Copy, Share my link, My QR), your UPI ID so friends' Pay
  * buttons reach you, Friends and Activity, your recurring bills, and which notifications you get.
- * Signing in and out comes with the backend.
+ * Live mode: name and UPI ID save to your account (`PATCH /api/v1/me`), the code is the server's,
+ * Sign out is the last row, and Delete account is red words under it (asked first, then
+ * `DELETE /api/v1/me`: the bills you share stay for everyone else, under your name).
  */
 import { router } from 'expo-router';
 import { useState } from 'react';
@@ -9,19 +11,22 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { Icon } from '@/components/Icon';
 import { Label } from '@/components/ledger/parts';
-import { Face, Frame, KeyButton } from '@/components/receipt/parts';
+import { BigButton, Face, Frame, KeyButton, SheetFoot, SheetHead, SheetNote } from '@/components/receipt/parts';
+import { Sheet } from '@/components/Sheet';
 import { LinkRow, ListCard, MyCode, MyQr, Toggle } from '@/components/social/parts';
 import { showToast } from '@/components/Toast';
 import { Txt } from '@/components/Txt';
 import { needsOk } from '@/data/activity';
 import { ME, people } from '@/data/mock';
+import { LIVE, SAME_ORIGIN } from '@/data/mode';
 import { dueText, nextDue, recurringList } from '@/data/recurring';
+import { deleteAccount, signOut, useSession } from '@/data/session';
+import { messageOf } from '@/data/api';
 import { friends, requestsIn } from '@/data/social';
-import { notify, useStore } from '@/data/store';
+import { saveMyName, saveMyUpi, useStore } from '@/data/store';
 import { inr } from '@/lib/format';
+import { UPI_ID as UPI } from '@/lib/pay';
 import { colors, fonts, gutter, radius, shadow, stroke, type as typeScale } from '@/theme/tokens';
-
-const UPI = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
 
 type Note = 'nudges' | 'payments' | 'added' | 'friends' | 'roast';
 const NOTES: [Note, string, string][] = [
@@ -45,12 +50,15 @@ export default function ProfileScreen() {
   'use no memo';
 
   useStore();
+  const session = useSession();
   const me = people[ME];
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(me.name);
   const [upi, setUpi] = useState(me.upi ?? '');
   const [upiErr, setUpiErr] = useState(false);
   const [qr, setQr] = useState(false);
+  const [askDelete, setAskDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [, redraw] = useState(0);
 
   const upiChanged = upi.trim() !== (me.upi ?? '');
@@ -65,10 +73,8 @@ export default function ProfileScreen() {
       setEditing(false);
       return;
     }
-    me.name = clean;
-    me.letter = clean.charAt(0).toUpperCase();
+    saveMyName(clean);
     setEditing(false);
-    notify();
     showToast('Name saved');
   }
 
@@ -78,14 +84,13 @@ export default function ProfileScreen() {
       setUpiErr(true);
       return;
     }
-    me.upi = clean || undefined;
+    saveMyUpi(clean || undefined);
     setUpiErr(false);
-    notify();
     showToast(clean ? 'UPI ID saved' : 'UPI ID removed');
   }
 
   return (
-    <Frame title="Profile" overlay={<MyQr open={qr} onClose={() => setQr(false)} />}>
+    <Frame title="Settings" overlay={<MyQr open={qr} onClose={() => setQr(false)} />}>
       <View style={styles.me}>
         <Face id={ME} size={72} />
         {editing ? (
@@ -222,14 +227,77 @@ export default function ProfileScreen() {
         ))}
       </ListCard>
 
-      <Txt variant="small" color={colors.inkHint} style={styles.foot}>
-        Damage 1.0 · running on example data. Signing in, privacy and your data come with the backend.
-      </Txt>
+      {LIVE ? (
+        <>
+          <Label text="Account" />
+          <ListCard>
+            {SAME_ORIGIN ? (
+              // The web build the website serves at /app: changing your password is still the
+              // website's own (its Account page, kept for this).
+              <LinkRow
+                first
+                icon="lock"
+                title="Password and account"
+                sub="Change your password"
+                onPress={() => window.location.assign('/account?web=1')}
+              />
+            ) : null}
+            <LinkRow
+              first={!SAME_ORIGIN}
+              icon="user"
+              title="Sign out"
+              sub={session.user?.email ? `Signed in as ${session.user.email}` : undefined}
+              onPress={() => signOut()}
+            />
+          </ListCard>
+          {/* Red words at the very end, like Delete this group. Apple asks for it in the app. */}
+          <Pressable
+            onPress={() => setAskDelete(true)}
+            accessibilityRole="button"
+            hitSlop={6}
+            style={({ pressed }) => [styles.delete, pressed && { opacity: 0.6 }]}>
+            <Txt variant="label" color={colors.outText}>
+              Delete account
+            </Txt>
+          </Pressable>
+          <Sheet open={askDelete} onClose={() => !deleting && setAskDelete(false)} label="Delete your account?">
+            <SheetHead title="Delete your account?" onClose={() => !deleting && setAskDelete(false)} />
+            <SheetNote>
+              Your sign-in, email, UPI ID and friends are erased, and you can’t undo it. Bills and groups
+              you share stay for everyone on them, with your name, and one you made passes to someone else
+              on it. Bills only you are on are deleted.
+            </SheetNote>
+            <SheetFoot>
+              <BigButton label="Cancel" disabled={deleting} onPress={() => setAskDelete(false)} />
+              <BigButton
+                label={deleting ? 'Deleting…' : 'Delete'}
+                danger
+                disabled={deleting}
+                onPress={() => {
+                  setDeleting(true);
+                  deleteAccount()
+                    .then(() => showToast('Your account is deleted.'))
+                    .catch((e) => {
+                      setDeleting(false);
+                      showToast(messageOf(e));
+                    });
+                }}
+              />
+            </SheetFoot>
+          </Sheet>
+        </>
+      ) : (
+        <Txt variant="small" color={colors.inkHint} style={styles.foot}>
+          Damage 1.0 · running on example data. Signing in, privacy and your data come with the backend.
+        </Txt>
+      )}
     </Frame>
   );
 }
 
 const styles = StyleSheet.create({
+  /** Delete account: red words at the very end, like Delete this group. */
+  delete: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', marginTop: 20 },
   me: { alignItems: 'center', gap: 8, marginTop: 6, marginBottom: 18, paddingHorizontal: gutter },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, maxWidth: '100%' },
   name: { ...typeScale.amount, lineHeight: 36, flexShrink: 1 },

@@ -21,6 +21,12 @@ export type Line = {
   mode: 'even' | 'units';
   /** How many of the line each person had. */
   tags: Record<PersonId, number>;
+  /**
+   * Live mode, from the server: a cab or a cover charge, shared like any line but out of the GST
+   * and service basis on the server. Kept so a line edited on the phone stays one.
+   */
+  extra?: boolean;
+  category?: string;
 };
 
 /** What a bill adds on or takes off as a whole: GST, a service charge, a discount. */
@@ -161,12 +167,20 @@ export type Shares = {
   off: Record<PersonId, number>;
 };
 
-/** Each person's share: what they had, plus GST and service in proportion, less the discount in proportion. */
+/**
+ * Each person's share: what they had, plus GST and service in proportion, less the discount in
+ * proportion. The same rule as the server (bill-split `computePersonTotals`): the proportion is
+ * of the receipt's own lines, so an extra (a cab, a cover charge) carries none of the venue's GST
+ * and a share doesn't move as other people tag. A receipt with no lines shares GST and service
+ * evenly.
+ */
 export function shares(r: Receipt, people: PersonId[]): Shares {
   const had: Record<PersonId, number> = {};
+  const fromReceipt: Record<PersonId, number> = {};
   const lines: Record<PersonId, ShareLine[]> = {};
   people.forEach((p) => {
     had[p] = 0;
+    fromReceipt[p] = 0;
     lines[p] = [];
   });
   for (const line of r.lines) {
@@ -175,15 +189,16 @@ export function shares(r: Receipt, people: PersonId[]): Shares {
       const u = line.tags[p];
       const value = (line.price * u) / line.qty;
       had[p] += value;
+      if (!line.extra) fromReceipt[p] += value;
       lines[p].push({ line, units: u, value });
     }
   }
-  const basis = sum(people.map((p) => had[p]));
-  // With nothing tagged yet there's nothing to go by, so add-ons are shared evenly.
-  const part = (p: PersonId) => (basis ? had[p] / basis : 1 / Math.max(people.length, 1));
+  const basis = sum(r.lines.filter((l) => !l.extra).map((l) => l.price));
+  const itemPart = (p: PersonId) => (basis ? fromReceipt[p] / basis : 0);
+  const addOnPart = (p: PersonId) => (basis ? itemPart(p) : 1 / Math.max(people.length, 1));
   const raw = people.map((p) => ({
     p,
-    v: had[p] + (r.tax + r.service) * part(p) - r.discount * part(p),
+    v: had[p] + (r.tax + r.service) * addOnPart(p) - r.discount * itemPart(p),
   }));
   const target = Math.round(sum(raw.map((x) => x.v)));
   const floors = raw.map((x) => ({
@@ -203,7 +218,7 @@ export function shares(r: Receipt, people: PersonId[]): Shares {
   const total: Record<PersonId, number> = {};
   floors.forEach((x) => (total[x.p] = x.f));
   const off: Record<PersonId, number> = {};
-  people.forEach((p) => (off[p] = r.discount * part(p)));
+  people.forEach((p) => (off[p] = r.discount * itemPart(p)));
   return { total, lines, off };
 }
 

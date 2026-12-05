@@ -2,10 +2,12 @@
  * Recurring bills: rent, Wi-Fi, the maid, Netflix. Each is a rule: what it is, how much (or ask
  * each time, for bills that change), who it's split with, who pays, how often and until when.
  * On the example data a rule doesn't add bills by itself yet; saving one can add the first.
+ * Live mode: rules stay on the phone (the server has none yet), starting with none.
  */
 import type { IconName } from '@/components/Icon';
 
 import { ME } from './mock';
+import { LIVE } from './mode';
 import { notify } from './store';
 import type { PersonId } from './types';
 
@@ -42,7 +44,20 @@ export const PRESETS: { name: string; icon: IconName }[] = [
 export const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-const list: Recurring[] = [
+const examples: Recurring[] = [
+  {
+    id: 'rec-rent',
+    name: 'Rent',
+    icon: 'rent',
+    amount: 36000,
+    repeat: 'monthly',
+    day: 1,
+    month: 0,
+    ends: { kind: 'never' },
+    groupId: 'flat-bills',
+    people: ['me', 'jay', 'riya', 'neth'],
+    payer: 'riya',
+  },
   {
     id: 'rec-wifi',
     name: 'Wi-Fi',
@@ -70,7 +85,15 @@ const list: Recurring[] = [
   },
 ];
 
+const list: Recurring[] = LIVE ? [] : examples;
+
 export const recurringList = () => list;
+
+/** Signed out: the last person's rules go. */
+export function clearRecurring() {
+  list.length = 0;
+  notify();
+}
 export const recurringById = (id: string) => list.find((r) => r.id === id);
 
 /** Add a rule, or change one with the same id. */

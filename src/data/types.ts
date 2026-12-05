@@ -38,6 +38,11 @@ export type Transfer = {
   to: PersonId;
   amount: number;
   done: boolean;
+  /**
+   * What has come in so far on a payment that isn't done: part payments marked on Settle up
+   * (29 Oct). What's left is `amount - got`; once it's all in, the payment is done.
+   */
+  got?: number;
 };
 
 /**
@@ -68,4 +73,10 @@ export type Bill = {
   groupId?: string;
   /** Bills inside a group: what this bill means for you (+ you get back, − you owe). */
   mine?: number;
+  /** Live mode: whether you made it (only the maker can delete it). Unset in demo mode. */
+  isOwner?: boolean;
+  /** Live mode: whether you may reveal it (the owner; after a reopen, whoever reopened it too). */
+  canReveal?: boolean;
+  /** Live mode: the bill's currency (a bill made on the website can be in another). */
+  currency?: string;
 };

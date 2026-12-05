@@ -20,6 +20,8 @@ type Props = {
   progress?: SharedValue<number>;
   /** Show it fully ripped without animating. */
   torn?: boolean;
+  /** The halves' colour: lime unless given (a group's Settle up tears it in the group's colour). */
+  fill?: string;
   style?: ViewStyle;
 };
 
@@ -36,6 +38,7 @@ export function TearTile({
   gap = 6,
   progress,
   torn = false,
+  fill = colors.brand,
   style,
 }: Props) {
   const unit = size / 120;
@@ -65,12 +68,12 @@ export function TearTile({
           ]}>
           <Animated.View style={[StyleSheet.absoluteFill, leftStyle]}>
             <Svg width="100%" height="100%" viewBox="0 0 120 120">
-              <Path d={tearHalf(-20, seam)} fill={colors.brand} />
+              <Path d={tearHalf(-20, seam)} fill={fill} />
             </Svg>
           </Animated.View>
           <Animated.View style={[StyleSheet.absoluteFill, rightStyle]}>
             <Svg width="100%" height="100%" viewBox="0 0 120 120">
-              <Path d={tearHalf(140, seam)} fill={colors.brand} />
+              <Path d={tearHalf(140, seam)} fill={fill} />
             </Svg>
           </Animated.View>
         </View>

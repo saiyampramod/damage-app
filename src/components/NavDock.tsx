@@ -18,12 +18,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { bills } from '@/data/mock';
-import { yourSide } from '@/data/money';
 import type { Bill } from '@/data/types';
 import { colors, gutter, shadow, stroke } from '@/theme/tokens';
 
+import { posterOf } from './group/posterModel';
 import { Icon, type IconName } from './Icon';
-import { Smooth } from './Smooth';
 import { TearTile } from './TearTile';
 import { Txt } from './Txt';
 
@@ -31,7 +30,7 @@ const TAB_ICONS: Record<string, { icon: IconName; label: string }> = {
   index: { icon: 'home', label: 'Home' },
   people: { icon: 'people', label: 'People' },
   bills: { icon: 'bills', label: 'Bills' },
-  dashboard: { icon: 'insights', label: 'Dashboard' },
+  groups: { icon: 'poster', label: 'Groups' },
 };
 
 const DOCK_H = 64;
@@ -46,6 +45,14 @@ const SHAPE = 62;
 /** Height of the box each option's shape sits in. */
 const BOX_H = 72;
 const SHADE = 3;
+/**
+ * The recent group in the coloured group card's look (the founder, 5 Dec: "similar to the current
+ * group card design the coloured ones"), a square the circles' size ("keep the same size as the
+ * other two icons", then "Make it square"): the faces strip, the rule, the group's colour. Its name
+ * goes under it as a label, like the others'.
+ */
+const POSTER_W = SHAPE;
+const POSTER_H = SHAPE;
 
 const FOLLOW = { damping: 22, stiffness: 420, mass: 0.5 };
 const POP = { damping: 15, stiffness: 380, mass: 0.6 };
@@ -55,12 +62,11 @@ type Option =
   | { kind: 'group-new'; label: string }
   | { kind: 'group'; label: string; bill: Bill };
 
-/** The two groups you used most recently, for "add a bill to…". */
-function latestGroups(): Bill[] {
+/** The group you used most recently, for "add a bill to…" (just one, the founder, 5 Dec). */
+function latestGroup(): Bill | undefined {
   return bills
     .filter((b) => b.kind === 'group' && b.status !== 'settled')
-    .sort((a, b) => b.date.localeCompare(a.date))
-    .slice(0, 2);
+    .sort((a, b) => b.date.localeCompare(a.date))[0];
 }
 
 function buzz(kind: 'open' | 'tick' | 'pick') {
@@ -76,25 +82,33 @@ function buzz(kind: 'open' | 'tick' | 'pick') {
  * The floating pill nav bar. Tap the torn tile to open the + screen (it slides up);
  * hold it for quick options.
  */
-export function NavDock({ state, navigation }: BottomTabBarProps) {
+export function NavDock({ state, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const [box, setBox] = useState({ w: 0, h: 0 });
   const tabs = state.routes.filter((r) => TAB_ICONS[r.name]);
 
+  // Three at most (the founder, 5 Dec): New group on the left, Scan bill in the middle of the
+  // screen, right over the tear, and the one group you used last on the right.
+  const recent = latestGroup();
   const options: Option[] = [
     { kind: 'group-new', label: 'New group' },
     { kind: 'scan', label: 'Scan bill' },
-    ...latestGroups().map((bill) => ({ kind: 'group' as const, label: bill.name, bill })),
+    ...(recent ? [{ kind: 'group' as const, label: recent.name, bill: recent }] : []),
   ];
 
-  // Where the tear tile's centre sits, and where each option sits relative to it.
+  // Where the tear tile's centre sits, and where the middle of each option sits relative to it:
+  // Scan straight up from the tear and highest, the other two either side, level.
   const bottom = Math.max(insets.bottom, 12) + 6;
   const ox = box.w / 2;
   const oy = box.h - bottom - DOCK_H / 2 - LIFT;
-  const half = Math.min(132, box.w / 2 - 52);
-  const xs = [-half, -half / 3, half / 3, half];
-  const ys = [-118, -150, -150, -118];
-  const spots = options.map((_, i) => ({ x: xs[i] ?? 0, y: ys[i] ?? -118 }));
+  const half = Math.min(124, box.w / 2 - 56);
+  const spots = options.map((o) =>
+    o.kind === 'scan'
+      ? { x: 0, y: -160 }
+      : o.kind === 'group-new'
+        ? { x: -half, y: -118 }
+        : { x: half, y: -118 },
+  );
   const spotsX = spots.map((s) => s.x);
   const spotsY = spots.map((s) => s.y);
 
@@ -113,9 +127,10 @@ export function NavDock({ state, navigation }: BottomTabBarProps) {
     if (width !== box.w || height !== box.h) setBox({ w: width, h: height });
   }
 
-  function goTo(name: string, key: string, focused: boolean) {
-    const event = navigation.emit({ type: 'tabPress', target: key, canPreventDefault: true });
-    if (!focused && !event.defaultPrevented) navigation.navigate(name);
+  // Expo Router 58's tab bar gets an emitter and navigateToTab in place of `navigation`.
+  function goTo(key: string, focused: boolean) {
+    const event = emitter.emit({ type: 'tabPress', target: key, canPreventDefault: true });
+    if (!focused && !event.defaultPrevented) navigateToTab(key);
   }
 
   function goToScan(group?: string) {
@@ -243,7 +258,7 @@ export function NavDock({ state, navigation }: BottomTabBarProps) {
     return (
       <Animated.View key={route.key} style={[styles.cell, tabsStyle]}>
         <Pressable
-          onPress={() => goTo(route.name, route.key, focused)}
+          onPress={() => goTo(route.key, focused)}
           accessibilityRole="tab"
           accessibilityLabel={meta.label}
           accessibilityState={{ selected: focused }}
@@ -339,27 +354,11 @@ function FanItem({
     transform: [{ translateY: -7 * isHot.get() }, { scale: 1 + 0.14 * isHot.get() }],
   }));
 
-  const isGroup = option.kind === 'group';
-  const owed = isGroup && yourSide(option.bill) > 0;
-  const tilt = index % 2 ? '3deg' : '-3deg';
-
   return (
     <Animated.View pointerEvents="none" style={[styles.item, { left, top }, itemStyle]}>
       <Animated.View style={[styles.shapeBox, shapeStyle]}>
-        {isGroup ? (
-          <Smooth style={{ transform: [{ rotate: tilt }] }}>
-            <View style={styles.tagWrap}>
-              <View style={[styles.miniTag, styles.shade]} />
-              <View
-                style={[
-                  styles.miniTag,
-                  { backgroundColor: owed ? colors.owedFill : colors.oweFill },
-                ]}>
-                <View style={styles.miniHole} />
-                <Icon name="bills" size={26} color={owed ? colors.onOwed : colors.ink} />
-              </View>
-            </View>
-          </Smooth>
+        {option.kind === 'group' ? (
+          <FanPoster group={option.bill} />
         ) : (
           <View style={styles.circleWrap}>
             <View style={[styles.circle, styles.shade]} />
@@ -381,6 +380,26 @@ function FanItem({
         {option.label}
       </Txt>
     </Animated.View>
+  );
+}
+
+/**
+ * The recent group in the fan: the coloured group card's shape at the circles' size
+ * (`group/MiniPoster`'s look, no words): up to three faces on a white strip, the rule, then the
+ * group's colour. Its name is the label under it.
+ */
+function FanPoster({ group }: { group: Bill }) {
+  'use no memo';
+  const p = posterOf(group);
+  return (
+    <View style={[styles.poster, { transform: [{ rotate: '3deg' }] }]}>
+      <View style={styles.posterHead}>
+        {p.faces.slice(0, 3).map((f, k) => (
+          <View key={f.id} style={[styles.posterFace, { backgroundColor: f.color }, k > 0 && { marginLeft: -3 }]} />
+        ))}
+      </View>
+      <View style={[styles.posterArt, { backgroundColor: p.tint }]} />
+    </View>
   );
 }
 
@@ -431,27 +450,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tagWrap: { width: SHAPE + SHADE, height: BOX_H - 4 + SHADE },
-  miniTag: {
-    width: SHAPE,
-    height: BOX_H - 4,
-    borderRadius: 12,
+  /** The coloured group card's shape at the circles' size: the outline, corners in proportion, the hard shadow. */
+  poster: {
+    width: POSTER_W,
+    height: POSTER_H,
     borderWidth: stroke.m,
     borderColor: colors.line,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: 10,
+    borderRadius: 14,
+    boxShadow: shadow.m,
+    backgroundColor: colors.paper,
+    overflow: 'hidden',
   },
-  miniHole: {
-    position: 'absolute',
-    top: 6,
-    alignSelf: 'center',
+  posterHead: {
+    flexDirection: 'row',
+    paddingHorizontal: 6,
+    paddingTop: 5,
+    paddingBottom: 4,
+    borderBottomWidth: stroke.m,
+    borderBottomColor: colors.line,
+  },
+  posterFace: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    borderWidth: stroke.s,
-    borderColor: colors.line,
-    backgroundColor: colors.page,
+    borderWidth: 1,
+    borderColor: colors.paper,
   },
+  posterArt: { flex: 1 },
   itemLabel: { textAlign: 'center', fontSize: 13, lineHeight: 16 },
 });

@@ -171,7 +171,8 @@ export function AddOnSheet({
         : ' ';
 
   return (
-    <Sheet open={open} onClose={onClose} label={title} tall>
+    // Sized to what's in it, so the buttons sit right under the keys (no gap, like the paid sheet).
+    <Sheet open={open} onClose={onClose} label={title}>
       <SheetHead title={title} onClose={onClose} />
       {fromScan ? <SheetNote>Read from the receipt. Change it if it’s wrong.</SheetNote> : null}
       <PillToggle
@@ -202,7 +203,6 @@ export function AddOnSheet({
         onChange={mode === 'pct' ? setPct : setAmt}
         decimal={mode === 'pct'}
       />
-      <View style={{ flex: 1 }} />
       <SheetFoot>
         {had ? (
           <>

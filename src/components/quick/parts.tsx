@@ -1,6 +1,6 @@
 /** Small pieces shared by the + screen, the Quick bill sheet and its pickers. */
 import type { ReactNode, Ref } from 'react';
-import { Pressable, StyleSheet, TextInput, View, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View, type TextInputInstance, type ViewStyle } from 'react-native';
 
 import type { PersonId } from '@/data/types';
 import { colors, fonts, gutter, radius, stroke, type } from '@/theme/tokens';
@@ -102,7 +102,7 @@ export function SearchField({
   value: string;
   onChangeText: (t: string) => void;
   placeholder: string;
-  inputRef?: Ref<TextInput>;
+  inputRef?: Ref<TextInputInstance>;
 }) {
   return (
     <View style={styles.search}>

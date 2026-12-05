@@ -9,7 +9,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ME } from '@/data/mock';
 import { nameOf } from '@/data/quick';
-import { byBill, itemKey, wasReminded, type Item, type Totals } from '@/data/store';
+import { byBill, itemKey, leftOn, toItem, wasReminded, type Item, type Totals } from '@/data/store';
 import type { Bill, PersonId, Transfer } from '@/data/types';
 import { inr, listNames } from '@/lib/format';
 import { colors, fonts, gutter, radius, shadow, stroke } from '@/theme/tokens';
@@ -23,14 +23,7 @@ import { BigButton, Face, ShareLine } from './parts';
 
 
 /** A payment as an Item, from your side: + they pay you, − you pay them. */
-export function itemOf(bill: Bill, t: Transfer): Item {
-  return {
-    person: t.to === ME ? t.from : t.to,
-    bill,
-    amount: t.to === ME ? t.amount : -t.amount,
-    transfer: t,
-  };
-}
+export const itemOf = (bill: Bill, t: Transfer): Item => toItem(bill, t);
 
 /** "You pay Jay", "Jay pays you", "Sris pays Om". */
 export const payWords = (t: Transfer) =>
@@ -125,6 +118,8 @@ export function PaymentCard({
   'use no memo';
   const [open, setOpen] = useState(false);
   const t = item.transfer;
+  // An open payment shows what's left on it; part payments come off (29 Oct).
+  const left = t.done ? t.amount : leftOn(t);
   const owed = t.to === ME;
   const name = nameOf(item.person);
   const reminded = wasReminded(itemKey(item));
@@ -145,12 +140,18 @@ export function PaymentCard({
             </View>
           ) : (
             <Txt variant="rowSub" color={owed ? colors.inText : colors.outText}>
-              {owed ? (reminded ? 'Nudged' : 'To collect') : 'To pay'}
+              {(t.got ?? 0) >= 0.5
+                ? `${inr(t.got ?? 0)} in so far`
+                : owed
+                  ? reminded
+                    ? 'Nudged'
+                    : 'To collect'
+                  : 'To pay'}
             </Txt>
           )}
         </View>
         <Txt variant="rowTitle" color={t.done ? colors.inkMuted : colors.ink}>
-          {inr(t.amount)}
+          {inr(left)}
         </Txt>
       </View>
       {t.done ? null : locked ? (
@@ -163,7 +164,7 @@ export function PaymentCard({
       ) : asking ? (
         <View style={styles.ask}>
           <Txt variant="rowTitle" accessibilityLiveRegion="polite">
-            Did {inr(t.amount)} to {name} go through?
+            Did {inr(left)} to {name} go through?
           </Txt>
           <View style={styles.actions}>
             <BigButton label="Not yet" height={46} light onPress={onNotYet} />
@@ -184,12 +185,12 @@ export function PaymentCard({
             height={46}
             light
             lime
-            onPress={() => settleItems([item], `${name} paid you ${inr(t.amount)}`)}
+            onPress={() => settleItems([item], `${name} paid you ${inr(left)}`)}
           />
         </View>
       ) : (
         <View style={styles.actions}>
-          <BigButton label={`Pay ${inr(t.amount)}`} height={46} light lime onPress={onPay} />
+          <BigButton label={`Pay ${inr(left)}`} height={46} light lime onPress={onPay} />
         </View>
       )}
       {why ? (
@@ -198,7 +199,7 @@ export function PaymentCard({
             onPress={() => setOpen(!open)}
             accessibilityRole="button"
             accessibilityState={{ expanded: open }}
-            accessibilityLabel={`How ${inr(t.amount)} adds up. ${open ? 'Hide' : 'Show'} it bill by bill`}
+            accessibilityLabel={`How ${inr(left)} adds up. ${open ? 'Hide' : 'Show'} it bill by bill`}
             style={({ pressed }) => [styles.whyToggle, pressed && { opacity: 0.7 }]}>
             <Txt variant="label" color={colors.ink} style={{ fontSize: 13 }}>
               How it adds up
@@ -386,7 +387,7 @@ export function BillByBill({
                   variant="label"
                   color={t.done ? colors.inkMuted : colors.ink}
                   style={[{ fontSize: 14 }, on && { fontFamily: fonts.bodyHeavy }]}>
-                  {inr(t.amount)}
+                  {inr(t.done ? t.amount : leftOn(t))}
                 </Txt>
               </View>
             );
