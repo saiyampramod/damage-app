@@ -7,7 +7,7 @@
  * orange for "you owe". Lime is for you and for things you tap or have ticked.
  */
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { people } from '@/data/mock';
 import { letterOf } from '@/data/quick';
@@ -59,13 +59,16 @@ export function Label({
   text,
   aside,
   action,
+  style,
 }: {
   text: string;
   aside?: string;
   action?: { label: string; onPress: () => void };
+  /** For a page with its own spacing (a bill's Items sets the gap above it). */
+  style?: StyleProp<ViewStyle>;
 }) {
   return (
-    <View style={styles.label}>
+    <View style={[styles.label, style]}>
       <Txt variant="eyebrow" color={colors.inkHint} accessibilityRole="header">
         {text.toUpperCase()}
       </Txt>

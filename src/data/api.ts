@@ -79,6 +79,13 @@ export type CallOptions = {
   /** POST creates: the same key twice within a day makes one thing, not two. */
   idempotencyKey?: string;
   timeoutMs?: number;
+  /**
+   * Read the answer as lines of JSON as they arrive, calling this with each (the receipt reader's
+   * live progress, bill-split docs/API.md). The last line is the answer: `{stage:"done", …}` is
+   * returned, `{stage:"error", …}` thrown. A server that doesn't stream answers plain JSON, which
+   * is read as usual, so this is always safe to ask for.
+   */
+  onLine?: (line: Record<string, unknown>) => void;
 };
 
 const TIMEOUT_MS = 20_000;
@@ -202,14 +209,100 @@ async function errorOf(res: Response): Promise<ApiError> {
   return new ApiError(res.status, res.status === 404 ? 'not_found' : `http_${res.status}`, fallbackMessage(res.status));
 }
 
-async function read<T>(res: Response): Promise<T> {
+async function read<T>(res: Response, onLine?: CallOptions['onLine']): Promise<T> {
   if (!res.ok) throw await errorOf(res);
+  if (onLine && (res.headers.get('content-type') ?? '').includes('application/x-ndjson') && res.body) {
+    return readLines<T>(res, onLine);
+  }
   const text = await res.text();
   return (text ? JSON.parse(text) : null) as T;
 }
 
+/** A stream gone quiet this long is dead, whatever the server meant to send. */
+const IDLE_MS = 40_000;
+
+/** UTF-8 bytes to text, for phones whose JavaScript has no TextDecoder. */
+function utf8(bytes: Uint8Array): string {
+  if (typeof TextDecoder !== 'undefined') return new TextDecoder().decode(bytes);
+  let out = '';
+  for (let i = 0; i < bytes.length; ) {
+    const b = bytes[i++];
+    let c = b;
+    if (b >= 0xf0) c = ((b & 7) << 18) | ((bytes[i++] & 63) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
+    else if (b >= 0xe0) c = ((b & 15) << 12) | ((bytes[i++] & 63) << 6) | (bytes[i++] & 63);
+    else if (b >= 0xc0) c = ((b & 31) << 6) | (bytes[i++] & 63);
+    out += String.fromCodePoint(c);
+  }
+  return out;
+}
+
+/**
+ * One JSON object per line. Lines are cut on the newline byte before decoding, which is safe:
+ * a newline never sits inside a multi-byte character.
+ */
+async function readLines<T>(res: Response, onLine: NonNullable<CallOptions['onLine']>): Promise<T> {
+  const reader = res.body!.getReader();
+  let pending = new Uint8Array(0);
+  let last: Record<string, unknown> | null = null;
+  const take = (bytes: Uint8Array) => {
+    const text = utf8(bytes).trim();
+    if (!text) return;
+    const line = JSON.parse(text) as Record<string, unknown>;
+    last = line;
+    if (line.stage !== 'done' && line.stage !== 'error') onLine(line);
+  };
+  for (;;) {
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const quiet = new Promise<never>((_, fail) => {
+      idle = setTimeout(() => fail(new ApiError(0, 'timeout', 'Damage took too long to answer. Try again.')), IDLE_MS);
+    });
+    let chunk: { done: boolean; value?: Uint8Array };
+    try {
+      chunk = await Promise.race([reader.read(), quiet]);
+    } catch (e) {
+      reader.cancel().catch(() => undefined);
+      throw e instanceof ApiError ? e : new ApiError(0, 'network', 'Can’t reach Damage. Check your connection.');
+    } finally {
+      clearTimeout(idle);
+    }
+    if (chunk.value?.length) {
+      const joined = new Uint8Array(pending.length + chunk.value.length);
+      joined.set(pending);
+      joined.set(chunk.value, pending.length);
+      let from = 0;
+      for (let i = 0; i < joined.length; i++) {
+        if (joined[i] === 10) {
+          take(joined.subarray(from, i));
+          from = i + 1;
+        }
+      }
+      pending = joined.slice(from);
+    }
+    if (chunk.done) break;
+  }
+  take(pending);
+  const end = last as Record<string, unknown> | null;
+  if (end?.stage === 'error') {
+    throw new ApiError(Number(end.status) || 0, String(end.code ?? 'error'), String(end.message ?? fallbackMessage(0)));
+  }
+  if (end?.stage !== 'done') throw new ApiError(0, 'network', 'Can’t reach Damage. Check your connection.');
+  const { stage: _stage, ...answer } = end;
+  return answer as T;
+}
+
+/** fetch that can read an answer as it arrives: the browser's own, Expo's on a phone. */
+async function streamingFetch(): Promise<typeof fetch> {
+  // A browser has `document`; a phone doesn't (no react-native import here: the node checks load this file).
+  if (typeof document !== 'undefined') return fetch;
+  const mod = await import('expo/fetch');
+  return mod.fetch as unknown as typeof fetch;
+}
+
 async function send(method: string, path: string, opts: CallOptions, token: string | null): Promise<Response> {
-  const headers: Record<string, string> = { Accept: 'application/json', 'X-App-Version': APP_VERSION };
+  const headers: Record<string, string> = {
+    Accept: opts.onLine ? 'application/x-ndjson, application/json' : 'application/json',
+    'X-App-Version': APP_VERSION,
+  };
   let body: string | FormData | undefined;
   if (opts.form) body = opts.form;
   else if (opts.body !== undefined) {
@@ -224,7 +317,8 @@ async function send(method: string, path: string, opts: CallOptions, token: stri
   const keepalive = size >= 0 && keepaliveBytes + size <= KEEPALIVE_LIMIT;
   if (keepalive) keepaliveBytes += size;
   try {
-    return await fetch(`${baseUrl}${path}`, {
+    const go = opts.onLine ? await streamingFetch() : fetch;
+    return await go(`${baseUrl}${path}`, {
       method,
       headers,
       body,
@@ -316,7 +410,7 @@ async function after401(used: Tokens): Promise<Tokens> {
 }
 
 export async function call<T>(method: string, path: string, opts: CallOptions = {}): Promise<T> {
-  if (opts.auth === false) return read<T>(await send(method, path, opts, null));
+  if (opts.auth === false) return read<T>(await send(method, path, opts, null), opts.onLine);
   if (cookieAuth) {
     // The website's cookie goes with the call by itself. Nothing to refresh: a 401 is the end.
     const res = await send(method, path, opts, null);
@@ -325,11 +419,11 @@ export async function call<T>(method: string, path: string, opts: CallOptions = 
       await endSession();
       throw new ApiError(401, 'session_ended', err.message);
     }
-    return read<T>(res);
+    return read<T>(res, opts.onLine);
   }
   const tokens = await usable();
   let res = await send(method, path, opts, tokens.accessToken);
-  if (res.status !== 401) return read<T>(res);
+  if (res.status !== 401) return read<T>(res, opts.onLine);
   const first = await errorOf(res);
   if (first.code === 'session_ended') {
     await endSession();
@@ -344,7 +438,7 @@ export async function call<T>(method: string, path: string, opts: CallOptions = 
     await endSession();
     throw new ApiError(401, 'session_ended', err.message);
   }
-  return read<T>(res);
+  return read<T>(res, opts.onLine);
 }
 
 export const api = {

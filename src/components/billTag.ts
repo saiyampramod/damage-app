@@ -4,13 +4,15 @@
  */
 import { router } from 'expo-router';
 
-import { ME, people } from '@/data/mock';
+import { ME } from '@/data/mock';
 import { NEEDS_YOU, counterparts, who, yourSide } from '@/data/money';
 import { billById, billsIn, groupColor, itemKey, markReminded, openOn, wasReminded } from '@/data/store';
 import type { Bill, PersonId } from '@/data/types';
 import { ageLabel, inr } from '@/lib/format';
 import { namesOf, sendNudge } from '@/lib/pay';
 
+import type { BillIconName } from './BillIcon';
+import { billIcon } from './billKind';
 import { KIND_ICON } from './group/kinds';
 import type { MiniTone } from './ledger/parts';
 import { signed } from './money/Signed';
@@ -33,6 +35,8 @@ export type TagModel = {
   value?: number;
   /** The group it's in: its colour and kind icon in the kicker line, then its name. */
   group?: TagGroup;
+  /** The small icon at the top, where the hole was: what the bill was for (`billKind`). */
+  icon?: BillIconName;
 };
 
 const NEED = {
@@ -49,7 +53,12 @@ function nudgedAll(bill: Bill) {
   return l.length > 0 && l.every((i) => wasReminded(itemKey(i)));
 }
 
+/** What a bill's tag shows, with the icon for what it was for. */
 export function tagFor(bill: Bill): TagModel {
+  return { ...tagBody(bill), icon: billIcon(bill) };
+}
+
+function tagBody(bill: Bill): TagModel {
   const group = bill.groupId ? billById(bill.groupId) : undefined;
   return {
     ...tagModel(bill, group),
@@ -69,7 +78,9 @@ function tagModel(bill: Bill, group: Bill | undefined): Omit<TagModel, 'kind'> {
       : group
         ? when
         : `Bill · ${when}`;
-  const others = bill.people.filter((p) => p !== ME && !people[p]?.guest);
+  // Everyone on it but you, guests too: the bill screen shows them, so the tag does (the founder, 8 Dec:
+  // a bill of typed-in names drew no faces at all). Guests still stay out of totals and groups.
+  const others = bill.people.filter((p) => p !== ME);
 
   if (NEEDS_YOU.includes(bill.status)) {
     const s = NEED[bill.status as keyof typeof NEED];

@@ -37,8 +37,8 @@ import {
   type Line,
   type Receipt,
 } from '@/data/receipt';
-import { addReceiptBill } from '@/data/store';
-import { scanReceipt } from '@/data/sync';
+import { addReceiptBill, billById, editReceipt, receiptOf, renameBill } from '@/data/store';
+import { scanReceipt, type ScanProgress } from '@/data/sync';
 import { inrExact, shortDate } from '@/lib/format';
 import { colors, fonts, gutter, stroke } from '@/theme/tokens';
 
@@ -373,10 +373,15 @@ function Barcode({ code }: { code: string }) {
  * amount or a percentage). Create bill opens the bill and asks who's in.
  */
 export default function ReviewScreen() {
-  const { manual, group, photo, hold } = useLocalSearchParams<{
+  const { manual, group, photo, hold, edit } = useLocalSearchParams<{
     manual?: string;
     group?: string;
     photo?: string;
+    /**
+     * Edit bill (the ⋯ on the tagging screen, the founder, 9 Dec): this bill's name and receipt to
+     * change, then Save. Who had what and who paid stay with their lines.
+     */
+    edit?: string;
     /** Keeps the loading screen up, to look at it (screenshots and the founder's review). */
     hold?: string;
   }>();
@@ -385,7 +390,16 @@ export default function ReviewScreen() {
   // Live mode reads the photo on the server; demo mode shows the example receipt.
   const reading = LIVE && !typing && !!photo;
   const target = group ? groupById(group) : undefined;
-  const [start] = useState(() => (typing || LIVE ? { name: '', receipt: emptyReceipt() } : sampleRead()));
+  const editing = edit ? billById(edit) : undefined;
+  const [start] = useState(() => {
+    const was = editing ? receiptOf(editing.id) : undefined;
+    if (editing && was)
+      return {
+        name: editing.name,
+        receipt: { ...was, lines: was.lines.map((l) => ({ ...l, tags: { ...l.tags } })), rates: { ...was.rates } },
+      };
+    return typing || LIVE ? { name: '', receipt: emptyReceipt() } : sampleRead();
+  });
   const [name, setName] = useState(start.name);
   const [focus, setFocus] = useState(false);
   const [lines, setLines] = useState<Line[]>(start.receipt.lines);
@@ -438,6 +452,22 @@ export default function ReviewScreen() {
     return () => clearTimeout(id);
   }, [demoWait, hold]);
   const working = !!hold || scanning || demoWait;
+  // How far the reader has got, for the loading screen: the server's own progress in live mode;
+  // in demo mode the example receipt's lines "found" one by one, then the totals and the check.
+  const [progress, setProgress] = useState<ScanProgress | null>(null);
+  useEffect(() => {
+    if (LIVE || typing || !photo) return;
+    const names = start.receipt.lines.map((l) => l.name);
+    const steps: ScanProgress[] = [
+      ...names.map((_, i): ScanProgress => ({ stage: 'reading', items: names.slice(0, i + 1) })),
+      { stage: 'totals', items: names },
+      { stage: 'checking', items: names },
+    ];
+    const gap = DEMO_READ_MS / (steps.length + 1);
+    setProgress({ stage: 'reading', items: [] });
+    const ids = steps.map((p, i) => setTimeout(() => setProgress(p), gap * (i + 1)));
+    return () => ids.forEach(clearTimeout);
+  }, [typing, photo, start]);
   // The screen stays up past the work, long enough to show 100%, then goes.
   const [shown, setShown] = useState(working);
   useEffect(() => {
@@ -446,14 +476,14 @@ export default function ReviewScreen() {
 
   // Demo mode: a photo comes back as the example receipt. Say so, once it's "read".
   useEffect(() => {
-    if (!typing && !LIVE && !shown) showToast('Reading receipts is coming next. These lines are an example.');
-  }, [typing, shown]);
+    if (!typing && !editing && !LIVE && !shown) showToast('Reading receipts is coming next. These lines are an example.');
+  }, [typing, editing, shown]);
 
   // Live mode: the reader on the server fills Check it from the photo.
   useEffect(() => {
     if (!reading || !photo) return;
     let on = true;
-    scanReceipt(photo)
+    scanReceipt(photo, (p) => on && setProgress(p))
       .then((got) => {
         if (!on) return;
         const r = got.receipt;
@@ -522,7 +552,7 @@ export default function ReviewScreen() {
   /** An add-on as a percentage of the items: its rate, or what its amount comes to. */
   const pctOf = (k: AddOn) => rates[k] ?? (items ? (amountOf(k) / items) * 100 : 0);
   const meta = [
-    shortDate(),
+    shortDate(editing ? new Date(editing.date) : undefined),
     `${lines.length} ${lines.length === 1 ? 'item' : 'items'}`,
     ...(target ? [`into ${target.name}`] : []),
   ].join(' · ');
@@ -611,22 +641,54 @@ export default function ReviewScreen() {
     }
   }
 
-  function create() {
-    if (scanning) return;
-    if (!lines.length) return addLine();
+  /** Everything Create bill and Save need: items, each named, a bill name, add-ons that make sense. */
+  function ready(): boolean {
+    if (scanning) return false;
+    if (!lines.length) {
+      addLine();
+      return false;
+    }
     const nameless = lines.find((l) => !l.name.trim());
     if (nameless) {
       show(nameless.id, 'name');
-      return showToast('Give it a name');
+      showToast('Give it a name');
+      return false;
     }
     if (!name.trim()) {
       nameRef.current?.focus();
-      return showToast('Give the bill a name');
+      showToast('Give the bill a name');
+      return false;
     }
     // Leaving a field brings these back too, but Create bill can be tapped with the field still open.
     const over = ADD_ON_ORDER.find((k) => (rates[k] ?? 0) > 100);
-    if (over) return showToast(`${addOnTitle(over)} can’t be more than 100%`);
-    if (amountOf('discount') > items) return showToast('The discount is more than the items');
+    if (over) {
+      showToast(`${addOnTitle(over)} can’t be more than 100%`);
+      return false;
+    }
+    if (amountOf('discount') > items) {
+      showToast('The discount is more than the items');
+      return false;
+    }
+    return true;
+  }
+
+  /** Edit bill: the new name and receipt onto the bill (its tags and who paid kept), then back to it. */
+  function save() {
+    if (!editing || !ready()) return;
+    renameBill(editing, name);
+    editReceipt(editing, (r) => {
+      r.lines = receipt.lines;
+      r.tax = receipt.tax;
+      r.service = receipt.service;
+      r.discount = receipt.discount;
+      r.rates = receipt.rates;
+    });
+    router.back();
+    showToast('Bill saved');
+  }
+
+  function create() {
+    if (!ready()) return;
     const id = addReceiptBill(
       name.trim(),
       { ...receipt, lines: lines.map((l) => ({ ...l, tags: {} })) },
@@ -663,7 +725,13 @@ export default function ReviewScreen() {
     }
   }
 
-  const label = scanning
+  const label = editing
+    ? !lines.length
+      ? 'Add an item'
+      : !name.trim()
+        ? 'Name the bill'
+        : 'Save'
+    : scanning
     ? 'Reading…'
     : !lines.length
       ? 'Add an item'
@@ -673,16 +741,16 @@ export default function ReviewScreen() {
 
   return (
     <Frame
-      title="Check it"
+      title={editing ? 'Edit bill' : 'Check it'}
       scrollRef={scrollRef}
       bar={
         <BottomBar>
           <BigButton
-            label={typing ? 'Scan instead' : 'Retake'}
+            label={editing ? 'Cancel' : typing ? 'Scan instead' : 'Retake'}
             height={54}
             onPress={() => router.back()}
           />
-          <BigButton label={label} lime height={54} onPress={create} />
+          <BigButton label={label} lime height={54} onPress={editing ? save : create} />
         </BottomBar>
       }
       overlay={
@@ -703,6 +771,7 @@ export default function ReviewScreen() {
               done={!working}
               expectMs={LIVE ? LIVE_READ_MS : DEMO_READ_MS}
               onDone={() => setShown(false)}
+              progress={progress}
             />
           ) : null}
         </>

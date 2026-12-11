@@ -9,7 +9,7 @@
  * spent in all, always (the founder, 27 Nov: "change the number below the group name to always the
  * total group expenditure"; it was where you stand, +₹600 / −₹453), in black like the name (the
  * founder, 27 Nov: "keep the numbers on top in black"; a softer slate and a deep shade of the group's
- * colour were tried). Its arrow still opens who you settle with. No Settle up button up here any
+ * colour were tried). Its arrow opens your part of it (contribution, share, what is open). No Settle up button up here any
  * more (the founder, 27 Nov: "remove the settle up button on the top"): it's at the bottom.
  *
  * Under it, BILLS · N, then the first `EXPANDED` (4) bills as price tags two to a row, as on the Bills tab
@@ -33,7 +33,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ME } from '@/data/mock';
 import { nameOf } from '@/data/quick';
-import { billsIn, leftOn, setGroupPeople, useStore } from '@/data/store';
+import { billsIn, leftOn, setGroupPeople, totalsOf, useStore } from '@/data/store';
 import type { Bill } from '@/data/types';
 import { inr, listNames } from '@/lib/format';
 import { backOrHome } from '@/lib/nav';
@@ -52,7 +52,7 @@ import { Label } from '../ledger/parts';
 import { MoveSheet } from '../ledger/sheets';
 import { groupSettlersOf } from '../settle/GroupSettle';
 import { buzz } from '../settle/parts';
-import { kindOf, PayPopup, type Settler } from '../settle/PayPopup';
+import { kindOf, type Settler } from '../settle/PayPopup';
 import { PRICE_TAG_WIDTH, PriceTag, STACK } from '../PriceTag';
 import { showToast } from '../Toast';
 import { Txt } from '../Txt';
@@ -108,9 +108,13 @@ export function GroupPage({ group, autoPay = false }: { group: Bill; autoPay?: b
   const nameMax = Math.min(64, Math.round((screenW - gutter * 2) * 0.19));
   const lines = twoLines(group.name, (t) => t.length);
 
-  // Under the total, only once its arrow is tapped: who you settle with and how much, one line
-  // each, most first (the founder, 16 Nov, after Splitwise's group list). Nothing to settle: no
-  // arrow, and one line says where it stands.
+  // Under the total, only once its arrow is tapped: YOUR PART OF THE GROUP (the founder, 5 Dec:
+  // "contribution, your share etc like group info"; it was who you settle with, one line each,
+  // after Splitwise's group list, 16 Nov): what you put in, your share, what's still open between
+  // you and the group (the same figure as the bar at the bottom). Just those three (the founder,
+  // 8 Dec: "reduce to the first three"; the group's average, top payer and how much was settled
+  // came and went).
+  // Nothing revealed yet: no arrow, and one line says where it stands.
   const between = new Map<string, number>();
   for (const t of group.transfers) {
     const left = leftOn(t);
@@ -118,17 +122,19 @@ export function GroupPage({ group, autoPay = false }: { group: Bill; autoPay?: b
     const other = t.from === ME ? t.to : t.from;
     between.set(other, (between.get(other) ?? 0) + (t.from === ME ? -left : left));
   }
-  const people = [...between].filter(([, v]) => Math.abs(v) >= 0.5).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  const net = [...between.values()].reduce((a, v) => a + v, 0);
+  const totals = totalsOf(group);
+  const mine = totals.get(ME);
+  const info = mine && (mine.paid >= 0.5 || mine.share >= 0.5) ? mine : undefined;
   const [open, setOpen] = useState(false);
 
   const editGroup = () => router.push({ pathname: '/group/new', params: { id: group.id } });
   const addBill = () => router.push({ pathname: '/add', params: { group: group.id } });
   // Settle up, drawn as Settle up's dark pay bar: who you owe in the group's tally, or who owes
-  // you, and Pay / Collect opens the pay card right here, on whoever you owe most.
+  // you. A tap opens the group's Settle up page, whose own pay bar opens the pay card (the founder,
+  // 5 Dec: "I don't want that" when it opened the pay card right here, as it had since 30 Nov).
   const list = groupSettlersOf(group);
-  const first = (k: 'owe' | 'owed') => list.findIndex((x) => kindOf(x) === k);
-  const home = first('owe') >= 0 ? first('owe') : Math.max(0, first('owed'));
-  const [pop, setPop] = useState({ open: false, index: home });
+  const openSettle = () => router.push({ pathname: '/settle', params: { bill: group.id } });
   const openAdd = () => {
     setWhoOpen(false);
     setAdding((n) => n + 1);
@@ -177,38 +183,46 @@ export function GroupPage({ group, autoPay = false }: { group: Bill; autoPay?: b
             <MoneyCoins group={group} width={COINS_W} height={COINS_H} onPress={() => setWhoOpen(true)} />
           </View>
           <View style={styles.bannerFoot}>
-            {/* What the group has spent, with an arrow: tap it for who you settle with. */}
+            {/* What the group has spent, with an arrow: tap it for your part of it. */}
             <Pressable
               onPress={() => setOpen(!open)}
-              disabled={!people.length}
+              disabled={!info}
               hitSlop={8}
               accessibilityRole="button"
               accessibilityState={{ expanded: open }}
-              accessibilityLabel={`${inr(spent)} spent.${people.length ? ` ${open ? 'Hide' : 'Show'} who you settle with` : ` ${p.say}`}`}
+              accessibilityLabel={`${inr(spent)} spent.${info ? ` ${open ? 'Hide' : 'Show'} your part of it` : ` ${p.say}`}`}
               style={({ pressed }) => [styles.stand, pressed && { opacity: 0.6 }]}>
               {/* Softer than the name on the group's colour, so the name leads (the founder, 27 Nov). */}
               <Txt numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[styles.amount, { color: colors.ink }]}>
                 {inr(spent)}
               </Txt>
-              {people.length ? (
+              {info ? (
                 <View style={[styles.arrow, open && { transform: [{ rotate: '180deg' }] }]}>
                   <Icon name="down" size={24} strokeWidth={3} color={colors.ink} />
                 </View>
               ) : null}
             </Pressable>
           </View>
-          {open ? (
+          {open && info ? (
             <View style={styles.details}>
-              {people.map(([id, v]) => (
-                <Txt key={id} numberOfLines={1} style={styles.detail}>
-                  {v > 0 ? `${nameOf(id)} owes you ` : `You owe ${nameOf(id)} `}
-                  <Txt style={[styles.detailAmount, { color: v > 0 ? colors.inText : colors.outText }]}>
-                    {inr(Math.abs(v))}
+              <Txt numberOfLines={1} style={styles.detail}>
+                {'Your contribution '}
+                <Txt style={styles.detailAmount}>{inr(info.paid)}</Txt>
+              </Txt>
+              <Txt numberOfLines={1} style={styles.detail}>
+                {'Your share '}
+                <Txt style={styles.detailAmount}>{inr(info.share)}</Txt>
+              </Txt>
+              <Txt numberOfLines={1} style={styles.detail}>
+                {Math.abs(net) < 0.5 ? 'You’re square' : net > 0 ? 'You get back ' : 'You owe '}
+                {Math.abs(net) < 0.5 ? null : (
+                  <Txt style={[styles.detailAmount, { color: net > 0 ? colors.inText : colors.outText }]}>
+                    {inr(Math.abs(net))}
                   </Txt>
-                </Txt>
-              ))}
+                )}
+              </Txt>
             </View>
-          ) : !people.length ? (
+          ) : !info ? (
             <Txt numberOfLines={1} style={[styles.detail, styles.details]}>
               {p.say}
             </Txt>
@@ -264,21 +278,10 @@ export function GroupPage({ group, autoPay = false }: { group: Bill; autoPay?: b
         ) : null}
       </ScrollView>
 
-      {/* Add a bill and a short Settle up, side by side (the founder, 30 Nov). It steps aside while
-          the pay card is up, as the pay bar does. */}
-      {pop.open ? null : (
-        <View style={[styles.dock, { bottom: insets.bottom + DOCK_LIFT }]} pointerEvents="box-none">
-          <BottomDock list={list} onAdd={addBill} onPay={() => setPop({ open: true, index: home })} />
-        </View>
-      )}
-      {pop.open ? (
-        <PayPopup
-          list={list}
-          initialIndex={pop.index}
-          onIndex={(i) => setPop((x) => ({ ...x, index: i }))}
-          onClose={() => setPop((x) => ({ ...x, open: false }))}
-        />
-      ) : null}
+      {/* Add a bill and a short Settle up, side by side (the founder, 30 Nov). */}
+      <View style={[styles.dock, { bottom: insets.bottom + DOCK_LIFT }]} pointerEvents="box-none">
+        <BottomDock list={list} onAdd={addBill} onSettle={openSettle} />
+      </View>
 
       <MoveSheet bill={moving} onClose={() => setMoving(null)} />
       <WhosInSheet open={whoOpen} group={group} onAddPeople={openAdd} onClose={() => setWhoOpen(false)} />
@@ -303,15 +306,15 @@ export function GroupPage({ group, autoPay = false }: { group: Bill; autoPay?: b
  * (`settle/PayPopup` `PayBar`) so they match across the app: 64 tall, 22 corners, its hard shadow,
  * 14 above the safe area, its type. Add a bill is white with the app's outline. Settle up is that bar
  * shortened: "YOU OWE" (or "OWED TO YOU"), the total, and a round lime arrow the size of the bar's
- * faces; it opens the pay card here. Nothing to settle: Add a bill alone, the whole row.
+ * faces; it opens the group's Settle up page. Nothing to settle: Add a bill alone, the whole row.
  */
-function BottomDock({ list, onAdd, onPay }: { list: Settler[]; onAdd: () => void; onPay: () => void }) {
+function BottomDock({ list, onAdd, onSettle }: { list: Settler[]; onAdd: () => void; onSettle: () => void }) {
   const owe = list.filter((s) => kindOf(s) === 'owe');
   const rows = owe.length ? owe : list.filter((s) => kindOf(s) === 'owed');
   const paying = owe.length > 0;
   const total = rows.reduce((t, s) => t + s.amount, 0);
   const who = rows.length === 1 ? nameOf(rows[0].person) : `${rows.length} people`;
-  const say = paying ? `You owe ${who} ${inr(total)}. Pay` : `${who} ${rows.length === 1 ? 'owes' : 'owe'} you ${inr(total)}. Collect`;
+  const say = `${paying ? `You owe ${who} ${inr(total)}` : `${who} ${rows.length === 1 ? 'owes' : 'owe'} you ${inr(total)}`}. Settle up`;
   return (
     <View style={styles.dockRow}>
       <Pressable
@@ -327,7 +330,7 @@ function BottomDock({ list, onAdd, onPay }: { list: Settler[]; onAdd: () => void
         <Pressable
           onPress={() => {
             buzz('tap');
-            onPay();
+            onSettle();
           }}
           accessibilityRole="button"
           accessibilityLabel={say}

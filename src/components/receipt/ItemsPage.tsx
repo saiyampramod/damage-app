@@ -7,17 +7,19 @@
  */
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 
 import { ME } from '@/data/mock';
 import { nameOf } from '@/data/quick';
 import {
   evenAmong,
   grandTotal,
+  had,
   leftOf,
   paidSoFar,
   paidUp,
   plus,
+  shares,
   toTag,
   whoHad,
   without,
@@ -27,6 +29,7 @@ import {
 } from '@/data/receipt';
 import {
   billById,
+  canDeleteBill,
   editReceipt,
   receiptOf,
   revealDamage,
@@ -37,29 +40,32 @@ import {
 import type { Bill, PersonId } from '@/data/types';
 import { useUsuals, withYourUsual, type Usual } from '@/data/usuals';
 import { inr } from '@/lib/format';
-import { colors, fonts, gutter, stroke, type as typeScale } from '@/theme/tokens';
-import { PeekRow } from '@/components/PeekRow';
+import { colors, fonts, gutter, radius, stroke } from '@/theme/tokens';
+
+import { fitSize } from '../group/MiniPoster';
+import { MoneyCoins } from '../group/MoneyCoins';
+import { twoLines } from '../group/posterModel';
 
 import { PeopleSticker } from '../ChatRow';
-import { DashedLine } from '../DashedLine';
 import { Icon } from '../Icon';
-import { Label } from '../ledger/parts';
 import { showToast } from '../Toast';
 import { Txt } from '../Txt';
 
+import { ActivitySheet, BillMenu } from './BillMenu';
+import { DeleteBillSheet } from './DeleteBill';
+import { SharePill } from './SharePill';
+import { BillTabs } from './BillTabs';
+import { TagBar } from './TagPop';
+import { TotalLine } from './TotalLine';
 import { MyShareSheet, NeedsTaggingSheet } from './InfoSheets';
 import { ItemCard } from './ItemCard';
 import { LineSheet, type LineEdit } from './LineSheet';
 import {
-  BottomBar,
   Card,
-  CardLabel,
-  Cta,
-  Face,
   Frame,
   GroupBadge,
   HeadButton,
-  StepTabs,
+  SplitBar,
 } from './parts';
 import { PaidSheet, PayerSheet } from './PaySheets';
 import { SplitSheet, UnitsSheet } from './SplitSheet';
@@ -67,19 +73,74 @@ import { UsualsCard } from './UsualsCard';
 import { WhoPopup, WhoSheet } from './WhoPopup';
 
 type Step = 'items' | 'paid';
-type Open = 'split' | 'units' | 'line' | 'needs' | 'mine' | 'payer' | 'paid' | 'who' | null;
+type Open = 'split' | 'units' | 'line' | 'needs' | 'mine' | 'payer' | 'paid' | 'who' | 'menu' | 'activity' | 'delete' | null;
 
-/** The bill's name in display type, and the group it's in. */
-function NameBlock({ bill }: { bill: Bill }) {
+/** One gap down the top of the page: name, total, tabs, then the first label under them. */
+const GAP = 16;
+/** Room for the coins to tumble (the founder, 9 Dec: "why are they straight… make it big"; at 60 tall
+ * they lined up in a row). Near the group page's 158 × 120. */
+const COINS_W = 150;
+const COINS_H = 116;
+/** The name's size: as big as fits on one line up to `NAME_MAX`; past `NAME_MIN` it takes two. */
+const NAME_MAX = 40;
+const NAME_MIN = 28;
+/** The poster type's width per letter, for where it can't be measured (native). */
+const POSTER_EM = 0.33;
+
+/**
+ * The bill's name in the group page's poster type (the founder, 9 Dec: "move it like the Don Julio
+ * group"), but no bigger than the top needs (the same evening: "so much space is wasted in the
+ * green, can we make that text smaller and move it up"): one line when it fits in the room left of
+ * Who's here's coins, else two; the group it's in under it. It sits over the total (`TotalLine`
+ * `lead`), the coins beside both.
+ */
+export function NameBlock({ bill }: { bill: Bill }) {
   'use no memo';
   const group = bill.groupId ? billById(bill.groupId) : undefined;
+  const { width: screenW } = useWindowDimensions();
+  const room = screenW - 40 - COINS_W - 12;
+  const fit = (t: string) =>
+    typeof document === 'undefined'
+      ? Math.min(NAME_MAX, room / Math.max(1, t.length * POSTER_EM))
+      : fitSize(t, NAME_MAX, room);
+  const lines = fit(bill.name) >= NAME_MIN ? [bill.name] : twoLines(bill.name, (t) => t.length);
   return (
-    <View style={styles.name}>
-      <Txt style={styles.nameText} accessibilityRole="header">
-        {bill.name}
-      </Txt>
+    <View accessible accessibilityRole="header" accessibilityLabel={bill.name} style={styles.name}>
+      {lines.map((line, i) => {
+        const size = Math.floor(fit(line));
+        return (
+          <Txt
+            key={i}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.4}
+            style={[styles.nameLine, { fontSize: size, lineHeight: Math.round(size * 0.92) }]}>
+            {line}
+          </Txt>
+        );
+      })}
       {group ? <GroupBadge name={group.name} /> : null}
     </View>
+  );
+}
+
+/**
+ * WHO'S HERE as the group page's cluster of coins (`group/MoneyCoins`), on the right of the total
+ * (the founder, 9 Dec: "I want the name tag to move where the gst is"; it sat beside the name, and
+ * before that was a row of faces under the tabs): bigger the bigger their share so far. A button:
+ * it opens Who's in? (add people, or make it part of a group), as Add did.
+ */
+function WhosHere({ bill, share, onPeople }: { bill: Bill; share: (id: PersonId) => number; onPeople: () => void }) {
+  return (
+    <MoneyCoins
+      group={bill}
+      width={COINS_W}
+      height={COINS_H}
+      onPress={onPeople}
+      sizeBy={share}
+      say="The bigger the coin, the bigger their share so far."
+      plus
+    />
   );
 }
 
@@ -105,6 +166,8 @@ export function ItemsPage({ bill, invite = false }: { bill: Bill; invite?: boole
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
   const later = (f: () => void, ms: number) => timers.current.push(setTimeout(f, ms));
   const usual = useUsuals(bill);
+  // The page tells the bottom bar where it is as it scrolls, so it can slide away going down.
+  const scrollPing = useRef<(y: number, max: number) => void>(() => undefined);
 
   const r = receiptOf(bill.id);
   if (!r) return null;
@@ -113,6 +176,11 @@ export function ItemsPage({ bill, invite = false }: { bill: Bill; invite?: boole
   const left = toTag(r);
   const total = grandTotal(r);
   const covered = paidSoFar(r);
+  /** Your share so far, for the pill on the top line (the same rule as My share). */
+  const shareOf = shares(r, bill.people).total;
+  const mine = shareOf[ME] ?? 0;
+  /** How many items you're on, for the pop-up as you tag. */
+  const myItems = r.lines.filter((l) => had(l, ME)).length;
   const gap = Math.round(total - covered);
   const payers = bill.people.filter((p) => (r.paid[p] ?? 0) > 0);
   const itemsDone = !left.length;
@@ -131,8 +199,10 @@ export function ItemsPage({ bill, invite = false }: { bill: Bill; invite?: boole
     setOpen(null);
     setView('items');
     later(() => {
+      // The list starts at the top of the scroll now (everything above it is frozen in `head`), so
+      // the item lands just under the frozen part.
       const y = listY.current + (ys.current[id] ?? 0);
-      scroll.current?.scrollTo({ y: Math.max(0, y - 140), animated: true });
+      scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
       setFlash(id);
       later(() => setFlash((f) => (f === id ? undefined : f)), 1300);
     }, 60);
@@ -230,36 +300,97 @@ export function ItemsPage({ bill, invite = false }: { bill: Bill; invite?: boole
     setPopup(true);
   }
 
-  // The bar says what's still missing, whichever tab you're on: items to tag, then who paid.
-  const paidLabel = !covered
-    ? 'Add who paid'
-    : gap > 0
-      ? `${inr(gap)} left to cover`
-      : `${inr(-gap)} over the bill`;
-  let bar;
-  if (paidUp(r) && itemsDone)
-    // Only the bill's maker (or whoever reopened it) reveals it; live mode knows who, demo mode is you.
-    bar = (bill.canReveal ?? bill.isOwner) === false ? <Cta kind="grey" label="Waiting on the bill’s maker to reveal it" onPress={() => undefined} /> : <Cta label="What’s the damage?" icon="bills" onPress={() => revealDamage(bill)} />;
-  else if (view === 'paid' && !paidUp(r))
-    bar = <Cta kind="grey" label={paidLabel} onPress={paidHint} />;
-  else if (left.length)
-    bar = (
-      <Cta
-        kind="grey"
-        label={`${left.length} ${left.length === 1 ? 'item' : 'items'} to tag`}
-        onPress={() => jump(left[0].id)}
-      />
-    );
-  else bar = <Cta label="Who paid?" icon="arrow" onPress={() => setView('paid')} />;
+  // One bar at the bottom (`TagPop` `TagBar`), always the same, like Swiggy's cart bar: how many
+  // items you're on and your share, and Settle up. Settle up reveals the bill, which puts its Settle
+  // up in place of this page; until it can, it takes you to what's missing and says why (the
+  // founder, 11 Dec: "it should take you to the settle page… just one bar").
+  const canReveal = (bill.canReveal ?? bill.isOwner) !== false;
+  const paid = paidUp(r);
+  const ready = itemsDone && paid && canReveal;
+  function settle() {
+    if (!itemsDone) {
+      jump(left[0].id);
+      return showToast(`Tag ${left.length} more ${left.length === 1 ? 'item' : 'items'} first`);
+    }
+    if (!paid) {
+      setView('paid');
+      return paidHint();
+    }
+    if (!canReveal) return showToast('Waiting on the bill’s maker to reveal it');
+    revealDamage(bill);
+  }
 
-  const steps: [Step, string, boolean][] = [
-    ['items', 'Items', itemsDone],
+  const steps: [Step, string, boolean, number?][] = [
+    // How many items, on the tab (the founder, 10 Dec: an ITEMS · 5 · 1 to tag line sat under the tabs:
+    // "don't need this, show the items number… in the items up there in the tab"). What's left to
+    // tag is the tag button's count on the top line.
+    ['items', 'Items', itemsDone, r.lines.length],
     ['paid', 'Who paid', paidUp(r)],
   ];
 
   return (
     <Frame
       title={view === 'paid' ? 'Who paid' : 'Items'}
+      titleLeft
+      head={
+        // FROZEN: the lime top, the tabs and the step's own header stay put while only the list under
+        // them scrolls (the founder, 10 Dec: "can we freeze the scroll at the items level", then
+        // "FREEZE THIS" over the whole lime top down to ITEMS · 5).
+        <View style={styles.head}>
+          {/* The lime sheet under the white top line: the name over the total with who's here beside
+              both, then the tabs, the one you're on white into the page. */}
+          <View style={styles.band}>
+            <TotalLine
+              r={r}
+              lead={<NameBlock bill={bill} />}
+              aside={<WhosHere bill={bill} share={(id) => shareOf[id] ?? 0} onPeople={() => setPopup(true)} />}
+            />
+            <BillTabs steps={steps} value={view} onChange={setView} label="Bill steps" />
+          </View>
+          {view === 'items' ? null : (
+            <>
+              {/* What's been paid so far, big, over a bar of it: a slice per payer in their colour, the
+                  rest striped (items' `SplitBar`). The founder, 9 Dec: "add a line bar on top with the
+                  total amount", then "I want the 4200 to be big and highlighted… and remove the who paid
+                  text"; it was a WHO PAID? label, and a "Balance reached ₹4,200 / ₹4,200" line under the
+                  payers. Red once it's more than the bill. Where it stands sits on the same line, on the
+                  right ("make this slightly better"): "All paid" in green, what's to go, or what's
+                  over in red. */}
+              <View
+                accessible
+                accessibilityRole="header"
+                accessibilityLabel={`Paid so far: ${inr(covered)} of ${inr(total)}. ${
+                  !payers.length
+                    ? 'Nobody yet'
+                    : gap === 0
+                      ? 'All paid'
+                      : gap > 0
+                        ? `${inr(gap)} to go`
+                        : `${inr(-gap)} over`
+                }`}
+                style={styles.paidHead}>
+                <Txt numberOfLines={1} style={[styles.paidBig, gap < 0 && { color: colors.outText }]}>
+                  {inr(covered)}
+                </Txt>
+                <Txt variant="label" color={colors.inkHint} style={styles.paidOf}>{`of ${inr(total)}`}</Txt>
+                {payers.length ? (
+                  // Text alone (no tick), so it sits on the same baseline as "of ₹4,200".
+                  <Txt
+                    variant="label"
+                    numberOfLines={1}
+                    color={gap === 0 ? colors.inText : gap < 0 ? colors.outText : colors.ink}
+                    style={styles.paidSay}>
+                    {gap === 0 ? 'All paid' : gap > 0 ? `${inr(gap)} to go` : `${inr(-gap)} over`}
+                  </Txt>
+                ) : null}
+              </View>
+              <View style={styles.paidBar}>
+                <SplitBar qty={total} slices={payers.map((p): [PersonId, number] => [p, r.paid[p] ?? 0])} />
+              </View>
+            </>
+          )}
+        </View>
+      }
       scrollRef={scroll}
       right={
         <>
@@ -269,10 +400,21 @@ export function ItemsPage({ bill, invite = false }: { bill: Bill; invite?: boole
             count={left.length}
             onPress={() => show('needs')}
           />
-          <HeadButton icon="user" label="My share" onPress={() => show('mine')} />
+          <SharePill amount={mine} onPress={() => show('mine')} />
+          <HeadButton icon="more" label="More options" onPress={() => show('menu')} bare />
         </>
       }
-      bar={<BottomBar>{bar}</BottomBar>}
+      onScroll={(y, max) => scrollPing.current(y, max)}
+      bar={
+        <TagBar
+          count={myItems}
+          amount={mine}
+          ready={ready}
+          onShare={() => show('mine')}
+          onSettle={settle}
+          ping={scrollPing}
+        />
+      }
       overlay={
         <>
           {line ? (
@@ -312,6 +454,16 @@ export function ItemsPage({ bill, invite = false }: { bill: Bill; invite?: boole
           ) : null}
           <NeedsTaggingSheet open={open === 'needs'} lines={left} onJump={jump} onClose={close} />
           <MyShareSheet open={open === 'mine'} receipt={r} people={bill.people} onClose={close} />
+          <ActivitySheet bill={bill} open={open === 'activity'} onClose={close} />
+          <DeleteBillSheet bill={bill} open={open === 'delete'} onClose={close} />
+          <BillMenu
+            open={open === 'menu'}
+            canDelete={canDeleteBill(bill)}
+            onClose={close}
+            onActivity={() => show('activity')}
+            onEdit={() => router.push({ pathname: '/review', params: { edit: bill.id } })}
+            onDelete={() => show('delete')}
+          />
           <PayerSheet
             key={`payer${nonce}`}
             open={open === 'payer'}
@@ -358,47 +510,9 @@ export function ItemsPage({ bill, invite = false }: { bill: Bill; invite?: boole
           ) : null}
         </>
       }>
-      <NameBlock bill={bill} />
-      <StepTabs steps={steps} value={view} onChange={setView} label="Bill steps" />
-
+      <View style={[styles.page, view === 'items' && styles.listTop]}>
       {view === 'items' ? (
         <>
-          <Card>
-            <CardLabel text="Who’s here" />
-            <PeekRow item={PERSON_W} face={46} gap={10} lead={2} contentContainerStyle={styles.people}>
-              {bill.people.map((p) => (
-                <View key={p} style={styles.person}>
-                  <View>
-                    <Face id={p} size={46} />
-                    {p === ME ? <View style={styles.meDot} /> : null}
-                  </View>
-                  <Txt variant="small" color={colors.inkSoft} numberOfLines={1}>
-                    {nameOf(p)}
-                  </Txt>
-                </View>
-              ))}
-              <Pressable
-                onPress={() => setPopup(true)}
-                accessibilityRole="button"
-                accessibilityLabel="Add people or make it part of a group"
-                style={styles.person}>
-                <View style={styles.addBig}>
-                  <Icon name="peoplePlus" size={20} color={colors.ink} />
-                </View>
-                <Txt variant="small" color={colors.inkSoft}>
-                  Add
-                </Txt>
-              </Pressable>
-            </PeekRow>
-          </Card>
-          <View style={styles.total}>
-            <Icon name="bills" size={18} color={colors.ink} />
-            <Txt variant="label" style={styles.totalLabel}>
-              TOTAL BILL
-            </Txt>
-            <DashedLine kind="dotted" thickness={2} style={styles.leader} />
-            <Txt variant="bodyStrong">{inr(total)}</Txt>
-          </View>
           {usual.usuals.length ? (
             <UsualsCard
               key={usual.usuals.map((u) => u.lineId).join(',')}
@@ -408,10 +522,6 @@ export function ItemsPage({ bill, invite = false }: { bill: Bill; invite?: boole
               onNotNow={usual.notNow}
             />
           ) : null}
-          <Label
-            text={`Items · ${r.lines.length}`}
-            aside={left.length ? `${left.length} to tag` : 'All tagged'}
-          />
           <View onLayout={(e) => (listY.current = e.nativeEvent.layout.y)}>
             {r.lines.map((l) => (
               <View key={l.id} onLayout={(e) => (ys.current[l.id] = e.nativeEvent.layout.y)}>
@@ -433,7 +543,6 @@ export function ItemsPage({ bill, invite = false }: { bill: Bill; invite?: boole
         </>
       ) : (
         <>
-          <Label text="Who paid?" aside={`Bill total ${inr(total)}`} />
           {payers.length ? (
             // Once someone's paid: just the payers (tap to change, ✕ to take them off), then Add
             // another payer, which opens the payer sheet (the founder's design). The row reads
@@ -505,35 +614,14 @@ export function ItemsPage({ bill, invite = false }: { bill: Bill; invite?: boole
               ))}
             </Card>
           )}
-          {payers.length ? (
-            <View style={styles.balance}>
-              <View style={styles.balanceLeft}>
-                {gap === 0 ? (
-                  <Icon name="check" size={15} strokeWidth={3.2} color={colors.inText} />
-                ) : null}
-                <Txt
-                  variant="label"
-                  color={gap === 0 ? colors.inText : gap < 0 ? colors.outText : colors.ink}>
-                  {gap === 0
-                    ? 'Balance reached'
-                    : gap > 0
-                      ? `${inr(gap)} left`
-                      : `${inr(-gap)} over`}
-                </Txt>
-              </View>
-              <Txt variant="label" color={colors.inkHint} style={{ fontFamily: fonts.bodyBold }}>
-                <Txt variant="label">{inr(covered)}</Txt> / {inr(total)}
-              </Txt>
-            </View>
-          ) : null}
         </>
       )}
+      </View>
     </Frame>
   );
 }
 
 /** One person in the Who's row: every slot the same width, so the next one can peek in by 30%. */
-const PERSON_W = 58;
 
 const styles = StyleSheet.create({
   /** Who paid's people, the same as a person on People: sticker, name, a rule from the name on. */
@@ -554,49 +642,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  name: { marginHorizontal: 20, gap: 6, alignItems: 'flex-start' },
-  nameText: { ...typeScale.amount, lineHeight: 36 },
-  /** Side padding and the gap come from PeekRow. */
-  people: { paddingTop: 10, paddingBottom: 2 },
-  person: { alignItems: 'center', gap: 5, width: PERSON_W },
-  meDot: {
-    position: 'absolute',
-    right: -1,
-    bottom: -1,
-    width: 15,
-    height: 15,
-    borderRadius: 8,
-    borderWidth: stroke.s,
-    borderColor: colors.line,
-    backgroundColor: colors.highlight,
+  name: { gap: 6, alignItems: 'flex-start', marginBottom: GAP },
+  nameLine: { fontFamily: fonts.poster, color: colors.ink },
+  /**
+   * The lime top as a SHEET under a white top line, its top corners the app's sheet corner (the
+   * founder, 10 Dec, picked "D, rounded sheet" of four ways to mark the break between the top line and
+   * the name; the top line was lime too, then a light rule sat between them for a day). One gap
+   * (`GAP`) over the name and between the name, the total and the tabs ("spacing is poor at top").
+   */
+  band: {
+    backgroundColor: colors.tabBand,
+    marginTop: 4,
+    paddingTop: GAP,
+    gap: GAP,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
   },
-  addBig: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: stroke.s,
-    borderStyle: 'dashed',
-    borderColor: colors.line,
-    backgroundColor: colors.paper,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  /** Items has no header under the tabs: the list starts a gap below them. */
+  listTop: { paddingTop: GAP },
+  /** The frozen top, on white under the lime (the step's header sits on it). */
+  head: { backgroundColor: colors.paper },
+  /** Under the tabs, white, the step you're on. */
+  page: { backgroundColor: colors.paper },
   wide: { flexDirection: 'row', marginTop: 12, marginHorizontal: gutter },
-  total: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 12,
-    marginHorizontal: gutter,
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    borderWidth: stroke.s,
-    borderColor: colors.line,
-    borderRadius: 16,
-    backgroundColor: colors.paper,
-  },
-  totalLabel: { fontSize: 13, letterSpacing: 0.8 },
-  leader: { flex: 1, marginTop: 6, marginHorizontal: 4 },
   payCard: { paddingTop: 4, paddingBottom: 4 },
   payBody: {
     flex: 1,
@@ -613,13 +681,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  balance: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    marginTop: 10,
-    marginHorizontal: 20,
-  },
-  balanceLeft: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  /** On the payers' edge (gutter), so the number, the bar and the faces line up. */
+  paidHead: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginTop: GAP, marginHorizontal: gutter, marginBottom: 10 },
+  paidOf: { flexShrink: 1 },
+  paidSay: { marginLeft: 'auto' },
+  /** The total's poster type, a step bigger: the one number on this tab. */
+  paidBig: { fontFamily: fonts.poster, fontSize: 44, lineHeight: 46, color: colors.ink, fontVariant: ['tabular-nums'] },
+  paidBar: { marginHorizontal: gutter, marginBottom: 8 },
 });

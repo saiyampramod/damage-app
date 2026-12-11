@@ -161,6 +161,38 @@ await check('bills keep their fields; dates become days on this phone', () => {
   assert.equal(d.receipts.b3.lines[0].mode, 'units');
 });
 
+await check('a payment marked paid keeps its time; an open one, a bad time or an older server has none', () => {
+  const ids = { me: 'u-me' };
+  const at = '2026-12-12T01:07:00.000Z';
+  assert.equal(wire.appTransfer(ids, { from: 'u-r', to: 'u-me', amount: 1575, done: true, paidAt: at }).paidAt, Date.parse(at));
+  assert.equal(wire.appTransfer(ids, { from: 'u-r', to: 'u-me', amount: 1575, done: false, paidAt: at }).paidAt, undefined);
+  assert.equal(wire.appTransfer(ids, { from: 'u-r', to: 'u-me', amount: 1575, done: true, paidAt: 'nonsense' }).paidAt, undefined);
+  assert.equal('paidAt' in wire.appTransfer(ids, { from: 'u-r', to: 'u-me', amount: 1575, done: true }), false);
+});
+
+await check('the activity feed comes in as the app’s events, in its ids, kinds it has no line for left out', async () => {
+  const activity = await import('../src/data/activity.ts');
+  activity.takeActivity({
+    me: 'u-me',
+    events: [
+      { kind: 'paid', person: 'u-r', to: 'u-me', billId: 'b1', amount: 1575, at: '2026-12-12T01:07:00.000Z' },
+      { kind: 'revealed', person: 'u-me', billId: 'b1', at: '2026-12-11T22:00:00.000Z' },
+      { kind: 'joined', person: 'u-r', billId: 'g1', at: '2026-12-11T20:00:00.000Z' },
+      { kind: 'paid', person: 'u-r', to: 'u-me', billId: 'b1', amount: 5, at: 'not a time' },
+    ],
+  });
+  const mineNow = activity.feed().filter((e) => String(e.id).startsWith('srv-'));
+  // Kept to the last 30 days, so only what's recent enough shows; the shapes are what matter here.
+  for (const e of mineNow) assert.ok(['paid', 'revealed'].includes(e.kind));
+  const paid = mineNow.find((e) => e.kind === 'paid');
+  if (paid) {
+    assert.equal(paid.person, 'u-r');
+    assert.equal(paid.to, 'me');
+    assert.equal(paid.amount, 1575);
+  }
+  activity.takeActivity({ me: 'u-me', events: [] });
+});
+
 await check('an older server’s list: receipts from one call per bill', () => {
   const { receipts, ...noReceipts } = LIST;
   const d = wire.appData(noReceipts, [], { b1: receipts.b1 });

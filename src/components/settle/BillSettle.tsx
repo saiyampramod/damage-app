@@ -1,33 +1,26 @@
 /**
- * Settle up for a bill on its own (the founder, 1 Dec: "Total amount, your share, your items
- * summary, what and who you owe/owed"), in the same look as a group's (`SettlePage`):
+ * Settle up for a bill on its own, in the Mirror look (`SettleSheet`; the founder, 11 Dec):
  *
- * - On top: Back, the bill's name over its date and how many people, and the pencil (it reopens the
- *   bill, `ReopenSheet`, when it can be).
- * - Who you owe or who owes you, and the amount, big, with the round Pay (or the bell to remind
- *   them): it opens the pay card (`PayPopup`) on whoever you owe most. `start` opens it on them.
- * - Two tiles: Total amount, and Your share in lime. Total amount opens THE BILL as a pop-up
- *   (`BillPopup`, his call, 1 Dec: "on clicking the total amount the entire bill with its line items
- *   should show up as a pop up"): its name and date, every line as ITEM | QTY | AMOUNT, the
- *   subtotal, service charge / discount / GST as the bill had them (with their rate), the total, and
- *   who paid it. Your share opens your own card in Everyone's share and scrolls to it (his call:
- *   "it should lead to your name expanded with your items below it").
- * - Still to settle: who you still owe (− in red) or who still owes you (+ in green); tap a tag for
- *   the pay card on them; once paid, it moves to the end, faded.
- * - EVERYONE'S SHARE · N STILL TO PAY (in place of What you had; his reference, 1 Dec, the website's
- *   bill page): a card each, you first: their face, name and how many items, the same for everyone
- *   (his call: "everyone's should just show number of items"), a chevron, and on the right what's still open for them, red with "To pay" or green with "To
- *   collect" (theirs, as the reference has it), or Paid / Collected / Square once there's nothing.
- *   Tap a card to open it: their items as ITEM | QTY | AMOUNT (his rule, always), "shared by 4"
- *   under a shared one, GST and the rest as their part, then their share.
+ * - THE SHEET, frozen on top, the lime run up under the clock: round Back, then the clock (Payments,
+ *   `PaymentsSheet`) and the ⋮ (Reopen bill, `ReopenSheet`, when it can be; Delete bill for its
+ *   maker, `DeleteBillSheet`, which says why once money has moved), the name, where you stand over the amount, the coins
+ *   (they open the pay card), then Total (opens THE BILL as a pop-up, `BillPopup`: every line as
+ *   ITEM | QTY | AMOUNT, the add-ons, the total and who paid) and Your share (opens your card).
+ * - Its tabs: TO SETTLE, who you still pay or collect from, a card each with Pay or Remind (tap one
+ *   for the pay card on them), then the ones already paid, faded; EVERYONE, a card each, you first:
+ *   their face, name and how many items, and what's still open for them, red with "To pay" or green
+ *   with "To collect", or Paid / Collected / Square. Tap a card to open it: their items as
+ *   ITEM | QTY | AMOUNT (his rule, always), "shared by 4" under a shared one, GST and the rest as
+ *   their part, then their share.
  * - The dark pay bar floating at the bottom (`usePayCard`), which opens the pay card too.
  *
- * Replaced (1 Dec): the logo's tile on top, the hall of fame cards (`fame.ts`, `HallOfFame`) and the
- * rows of who you pay.
+ * Replaced (11 Dec): the white top with the name over the date, the balance with the round Pay, the
+ * two tiles and Still to settle's faces. Before that (1 Dec): the logo's tile on top, the hall of
+ * fame cards (`fame.ts`, `HallOfFame`) and the rows of who you pay.
  */
 import { router } from 'expo-router';
-import { useRef, useState, type ComponentRef } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ME } from '@/data/mock';
@@ -35,12 +28,14 @@ import { nameOf } from '@/data/quick';
 import { breakdown, grandTotal, linesTotal, shares, units, whoHad, type Receipt } from '@/data/receipt';
 import {
   billById,
+  canDeleteBill,
   canReopen,
   coveredByGroup,
   leftOn,
   paidBack,
   receiptOf,
   reopenBill,
+  shareOn,
   toItem,
   totalsOf,
   useStore,
@@ -50,24 +45,20 @@ import { inr } from '@/lib/format';
 import { colors, stroke } from '@/theme/tokens';
 
 import { Icon } from '../Icon';
+import { BillTabs } from '../receipt/BillTabs';
+import { ActionMenu, type MenuItem } from '../receipt/BillMenu';
+import { DeleteBillSheet } from '../receipt/DeleteBill';
 import { ReopenSheet } from '../receipt/InfoSheets';
 import { showToast } from '../Toast';
 import { Txt } from '../Txt';
 
 import { BillPopup, PaidBy, PopupHead, popupStyles } from './BillPopup';
 import type { Settler } from './PayPopup';
-import {
-  Balance,
-  Face,
-  SectionTitle,
-  SettleHead,
-  StillToSettle,
-  Tile,
-  Tiles,
-  dayOf,
-  pageStyles,
-  usePayCard,
-} from './SettlePage';
+import { PaymentsSheet } from './PaymentsSheet';
+import { Face, dayOf, pageStyles, usePayCard } from './SettlePage';
+import { SettleRows, SettleSheet } from './SettleSheet';
+
+const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
 /**
  * Everyone you settle with on this bill, most money first, never what a group covered. Guests too
@@ -126,7 +117,12 @@ function qtyText(u: number): string {
   return f ? f[1] : String(Math.round(u * 100) / 100);
 }
 
-/** What someone had line by line (GST and the rest after), and their share. */
+/**
+ * What someone had line by line (GST and the rest after), and their share: the share the bill's
+ * payments were worked out from (`shareOn`, the server's numbers), so it always agrees with what
+ * they pay. When that's a rupee off the receipt's own lines, a Rounding line says so, so the lines
+ * still add up to it.
+ */
 function summaryOf(bill: Bill, r: Receipt | undefined, p: PersonId) {
   const sh = r ? shares(r, bill.people) : undefined;
   const had = sh?.lines[p] ?? [];
@@ -144,10 +140,11 @@ function summaryOf(bill: Bill, r: Receipt | undefined, p: PersonId) {
   for (const x of rows.slice(had.length)) {
     lines.push({ key: x.label, name: x.label.replace(' share', ''), hint: '', qty: '', amount: x.value, soft: true });
   }
-  return {
-    lines,
-    share: sh ? (sh.total[p] ?? 0) : (totalsOf(bill).get(p)?.share ?? 0),
-  };
+  const share = r ? shareOn(bill, p, r) : (totalsOf(bill).get(p)?.share ?? 0);
+  const shown = lines.reduce((a, x) => a + x.amount, 0);
+  if (r && Math.round(share) !== Math.round(shown))
+    lines.push({ key: 'rounding', name: 'Rounding', hint: '', qty: '', amount: Math.round(share) - Math.round(shown), soft: true });
+  return { lines, share };
 }
 
 const minus = (n: number) => `${n < 0 ? '−' : ''}${inr(n)}`;
@@ -160,8 +157,9 @@ export function BillSettle({ bill, start }: { bill: Bill; start?: PersonId }) {
   const [reopen, setReopen] = useState(false);
   const [opened, setOpened] = useState<PersonId[]>([]);
   const [showBill, setShowBill] = useState(false);
-  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const sharesAt = useRef(0);
+  const [sheet2, setSheet2] = useState<'menu' | 'payments' | 'delete' | null>(null);
+  const [tab, setTab] = useState<'settle' | 'everyone'>('settle');
+  const scroll = useRef<ScrollViewInstance>(null);
   const list = settlersOf(bill);
   const pay = usePayCard(list, start);
   const r = receiptOf(bill.id);
@@ -170,11 +168,12 @@ export function BillSettle({ bill, start }: { bill: Bill; start?: PersonId }) {
   const order = [ME, ...bill.people.filter((p) => p !== ME)].filter((p) => bill.people.includes(p));
   const toggle = (p: PersonId) => setOpened((o) => (o.includes(p) ? o.filter((x) => x !== p) : [...o, p]));
   const stands = order.map((p) => ({ p, ...standOn(bill, p) }));
-  const toPay = stands.filter((x) => x.pay >= 0.5).length;
-  // Your share: open your own card and bring it up.
+  const openCount = list.filter((x) => !x.done).length;
+  // Your share: Everyone, with your own card (first) open.
   function showMine() {
     setOpened((o) => (o.includes(ME) ? o : [...o, ME]));
-    scroll.current?.scrollTo({ y: Math.max(0, sharesAt.current - 12), animated: true });
+    setTab('everyone');
+    scroll.current?.scrollTo({ y: 0, animated: true });
   }
 
   function doReopen() {
@@ -185,40 +184,61 @@ export function BillSettle({ bill, start }: { bill: Bill; start?: PersonId }) {
     }
   }
 
+  const menu: MenuItem[] = [
+    ...(canReopen(bill) ? [{ icon: 'pen' as const, label: 'Reopen bill', onPress: () => setReopen(true) }] : []),
+    ...(canDeleteBill(bill)
+      ? [{ icon: 'trash' as const, label: 'Delete bill', danger: true, onPress: () => setSheet2('delete') }]
+      : []),
+  ];
+
+  const sheet = (
+    <SettleSheet
+      bill={bill}
+      list={list}
+      onBack={goBack}
+      onPayments={() => setSheet2('payments')}
+      onMenu={menu.length ? () => setSheet2('menu') : undefined}
+      onCoins={() => pay.open()}
+      facts={[
+        { label: 'TOTAL', value: inr(total), onPress: () => setShowBill(true) },
+        { label: 'YOUR SHARE', value: inr(mine.share), onPress: showMine },
+      ]}>
+      <BillTabs
+        steps={[
+          ['settle', 'To settle', openCount === 0 && list.length > 0, openCount || undefined],
+          ['everyone', 'Everyone', false],
+        ]}
+        value={tab}
+        onChange={setTab}
+        label="Settle up"
+      />
+    </SettleSheet>
+  );
+  const cards = (
+    <View style={pageStyles.pad}>
+      {stands.map((x) => (
+        <ShareCard
+          key={x.p}
+          person={x.p}
+          summary={x.p === ME ? mine : summaryOf(bill, r, x.p)}
+          stand={x}
+          open={opened.includes(x.p)}
+          onToggle={() => toggle(x.p)}
+        />
+      ))}
+    </View>
+  );
+
   return (
     <View style={pageStyles.screen}>
+      {/* FROZEN: the sheet and its tabs stay put; only the list under them scrolls. */}
+      <View style={styles.frozen}>{sheet}</View>
       <ScrollView
         ref={scroll}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: insets.bottom + pay.room }}
+        contentContainerStyle={{ paddingTop: 16, paddingBottom: insets.bottom + pay.room }}
         showsVerticalScrollIndicator={false}>
-        <SettleHead
-          title={bill.name}
-          sub={`${dayOf(bill)} · ${bill.people.length} people`}
-          onEdit={canReopen(bill) ? () => setReopen(true) : undefined}
-        />
-        <Balance list={list} onPay={() => pay.open()} />
-        <Tiles>
-          <Tile label="Total amount" value={inr(total)} onPress={() => setShowBill(true)} />
-          <Tile mine label="Your share" value={inr(mine.share)} onPress={showMine} />
-        </Tiles>
-        <StillToSettle list={list} onPay={pay.open} />
-
-        <View onLayout={(e) => (sharesAt.current = e.nativeEvent.layout.y)}>
-          <SectionTitle text="EVERYONE’S SHARE" aside={toPay ? `${toPay} still to pay` : undefined} />
-          <View style={pageStyles.pad}>
-            {stands.map((x) => (
-              <ShareCard
-                key={x.p}
-                person={x.p}
-                summary={x.p === ME ? mine : summaryOf(bill, r, x.p)}
-                stand={x}
-                open={opened.includes(x.p)}
-                onToggle={() => toggle(x.p)}
-              />
-            ))}
-          </View>
-        </View>
+        {tab === 'settle' ? <SettleRows list={list} onPay={pay.open} /> : cards}
       </ScrollView>
 
       <BillPopup open={showBill} title="THE BILL" onClose={() => setShowBill(false)}>
@@ -243,6 +263,9 @@ export function BillSettle({ bill, start }: { bill: Bill; start?: PersonId }) {
       </BillPopup>
       {pay.layer}
       <ReopenSheet open={reopen} paid={paidBack(bill)} onReopen={doReopen} onClose={() => setReopen(false)} />
+      <PaymentsSheet source={bill} open={sheet2 === 'payments'} onClose={() => setSheet2(null)} />
+      <DeleteBillSheet bill={bill} open={sheet2 === 'delete'} onClose={() => setSheet2(null)} />
+      <ActionMenu open={sheet2 === 'menu'} items={menu} onClose={() => setSheet2(null)} />
     </View>
   );
 }
@@ -434,6 +457,8 @@ function ShareCard({
 }
 
 const styles = StyleSheet.create({
+  /** The frozen top, on white under the sheet. */
+  frozen: { backgroundColor: colors.paper },
   card: {
     marginBottom: 12,
     borderWidth: stroke.m,

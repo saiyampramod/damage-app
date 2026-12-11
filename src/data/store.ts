@@ -825,6 +825,55 @@ export function deleteGroup(g: Bill): () => void {
   };
 }
 
+/** Edit bill (Check it, `?edit=`): a new name for the bill. Blank or the same changes nothing. */
+export function renameBill(bill: Bill, name: string) {
+  const n = name.trim();
+  if (!n || n === bill.name) return;
+  bill.name = n;
+  changed();
+  remote()?.renameBill(bill);
+}
+
+/**
+ * Delete bill: only its maker (the founder's rule, 29 Oct; live mode knows from the server, demo
+ * mode has no owner, so it's you). Quick bills and receipt bills alike; never a group.
+ */
+export const canDeleteBill = (bill: Bill) => bill.kind === 'bill' && bill.isOwner !== false;
+
+/** What deleting a bill would do (`deleteBill`). */
+export type BillDeletion = 'goes' | 'paid' | 'paid in group';
+
+/**
+ * A bill goes for everyone on it, unless money has already moved on it: then it can't, because the
+ * server deletes its payments with it and a payment that really happened would vanish (the
+ * founder's pick, 8 Dec). `paid`: someone paid on the bill itself. `paid in group`: it's revealed
+ * in a group someone has already paid through, and the group's payments were squared with it.
+ */
+export function billDeletion(bill: Bill): BillDeletion {
+  if (paidBack(bill) >= 0.5) return 'paid';
+  const g = bill.groupId ? billById(bill.groupId) : undefined;
+  if (g && !NEEDS_YOU.includes(bill.status) && groupStarted(g)) return 'paid in group';
+  return 'goes';
+}
+
+/** Delete bill, when `billDeletion` says it goes. Returns Undo. */
+export function deleteBill(bill: Bill): () => void {
+  if (billDeletion(bill) !== 'goes') return () => {};
+  const at = bills.indexOf(bill);
+  if (at < 0) return () => {};
+  bills.splice(at, 1);
+  retallyGroupOf(bill);
+  changed();
+  // Live mode: the server deletes it once Undo has had its moment.
+  const callOff = remote()?.deleteBill(bill);
+  return () => {
+    callOff?.();
+    if (!bills.includes(bill)) bills.splice(Math.min(at, bills.length), 0, bill);
+    retallyGroupOf(bill);
+    changed();
+  };
+}
+
 /** Leave group: only once you're on none of its bills and square in it (`canLeave`). */
 export function canLeave(g: Bill): boolean {
   if (stuckInGroup(g).has(ME)) return false;
@@ -952,8 +1001,41 @@ if (!LIVE) seedExamples();
 export type Totals = { paid: number; share: number; made: number; got: number; balance: number };
 
 /**
- * Everyone's totals on a bill, or on a group across its revealed bills. `balance` is what that
- * leaves: + they get back, − they owe. Payments made on a bill and through its group both count.
+ * What's still open for someone on a bill or a group, from its payments alone: + to get, − to pay.
+ * A group's payments square everything open on its revealed bills, so a group reads its own.
+ *
+ * THE ONE PLACE "what's open" COMES FROM. The payments are the server's rows in live mode (the
+ * ledger, bill-split `ledger.ts`), so every screen shows the amount people are actually asked to
+ * pay. Worked out again from the receipt on the phone, it could come out a rupee away from them
+ * whenever the two round differently (the founder, 12 Dec: Riya paid the ₹1,575 the server asked
+ * for on Dali and lala, the phone made her share ₹1,574, and the group showed her as owing a rupee
+ * less and that bill as not settled: "I don't want this rounding issue to be a problem").
+ */
+export function openFor(source: Bill, p: PersonId): number {
+  return source.transfers.reduce(
+    (a, t) => a + (t.to === p ? leftOn(t) : 0) - (t.from === p ? leftOn(t) : 0),
+    0,
+  );
+}
+
+/**
+ * Someone's share of a bill, as money. Once it's revealed (it has payments), the share its
+ * payments were worked out from: what they paid the bill, less what's coming to them, plus what
+ * they pay out. Those are the server's rows in live mode, so this is the amount the server asked
+ * them for, to the paisa, and it always agrees with what they paid (see `openFor`). Before that,
+ * the receipt's own sum (`shares`), which is the server's rule too.
+ */
+export function shareOn(bill: Bill, p: PersonId, r: Receipt | undefined = receipts.get(bill.id)): number {
+  const own = r ? (shares(r, bill.people).total[p] ?? 0) : 0;
+  if (!r || !bill.transfers.length) return own;
+  const net = bill.transfers.reduce((a, t) => a + (t.to === p ? t.amount : 0) - (t.from === p ? t.amount : 0), 0);
+  return (r.paid[p] ?? 0) - net;
+}
+
+/**
+ * Everyone's totals on a bill, or on a group across its revealed bills: what each paid the bills,
+ * their share (`shareOn`), and what moved. `balance` is what's still open for them (`openFor`, the
+ * payments themselves): + they get back, − they owe.
  */
 export function totalsOf(source: Bill): Map<PersonId, Totals> {
   const out = new Map<PersonId, Totals>();
@@ -977,17 +1059,15 @@ export function totalsOf(source: Bill): Map<PersonId, Totals> {
   for (const b of inside) {
     const r = receipts.get(b.id);
     if (!r) continue;
-    const sh = shares(r, b.people).total;
     for (const p of b.people) {
       const t = get(p);
-      t.share += sh[p] ?? 0;
-      // Paid in whole rupees, the same rounding the payments use.
-      t.paid += (sh[p] ?? 0) + netFor(r, b.people, p);
+      t.share += shareOn(b, p, r);
+      t.paid += r.paid[p] ?? 0;
     }
     moved(b.transfers);
   }
   if (source.kind === 'group') moved(source.transfers);
-  for (const t of out.values()) t.balance = t.paid - t.share + t.made - t.got;
+  for (const [p, t] of out) t.balance = openFor(source, p);
   return out;
 }
 
@@ -1007,8 +1087,8 @@ export type BillSide = {
 
 /**
  * How a group's balance for this person adds up, bill by bill: the revealed bills they're on, what
- * those leave, and what they've already paid (+) or got (−) through the group. `balance` is the
- * same number as `totalsOf(group)`, and the group's payments square it.
+ * those leave, and what they've already paid (+) or got (−) through the group. `balance` is what's
+ * open in the group's payments (`openFor`), the same number as `totalsOf(group)`.
  */
 export function byBill(
   g: Bill,
@@ -1018,31 +1098,31 @@ export function byBill(
   for (const b of billsIn(g.id)) {
     const r = receipts.get(b.id);
     if (!r || NEEDS_YOU.includes(b.status) || !b.people.includes(p)) continue;
-    const share = shares(r, b.people).total[p] ?? 0;
-    const left = netFor(r, b.people, p);
+    const share = shareOn(b, p, r);
+    const paid = r.paid[p] ?? 0;
+    // What they've paid back (+) or got back (−) on it, a part payment too.
     let moved = 0;
     for (const t of b.transfers) {
-      if (!t.done) continue;
-      if (t.from === p) moved += t.amount;
-      if (t.to === p) moved -= t.amount;
+      if (t.from === p) moved += paidOn(t);
+      if (t.to === p) moved -= paidOn(t);
     }
     rows.push({
       bill: b,
-      paid: share + left,
+      paid,
       share,
       moved,
-      net: left + moved,
+      net: paid - share + moved,
       own: b.transfers.length > 0 && b.transfers.every((t) => t.done),
     });
   }
   let viaGroup = 0;
   for (const t of g.transfers) {
-    if (!t.done) continue;
-    if (t.from === p) viaGroup += t.amount;
-    if (t.to === p) viaGroup -= t.amount;
+    if (t.from === p) viaGroup += paidOn(t);
+    if (t.to === p) viaGroup -= paidOn(t);
   }
   const bills = rows.reduce((a, x) => a + x.net, 0);
-  return { rows, bills, viaGroup, balance: bills + viaGroup };
+  // Where it leaves them is the group's own payments (`openFor`), never the receipts' sum.
+  return { rows, bills, viaGroup, balance: openFor(g, p) };
 }
 
 /* ---------- live mode: what the server says ---------- */

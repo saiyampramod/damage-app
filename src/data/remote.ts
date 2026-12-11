@@ -23,6 +23,8 @@ export interface Remote {
   createBill(bill: Bill, receipt: Receipt, opts: { reveal: boolean; scanId?: string }): void;
   /** Its receipt changed: lines, add-ons, who had what or who paid. */
   receiptChanged(bill: Bill): void;
+  /** A bill's new name (Edit bill). */
+  renameBill(bill: Bill): void;
   /** Who's on it. */
   billPeople(bill: Bill): void;
   /** Into a group, out of one, or from one to another. */
@@ -36,6 +38,8 @@ export interface Remote {
   groupPeople(group: Bill): void;
   /** Deletes it once Undo has had its moment. Returns a function that calls it off (Undo). */
   deleteGroup(group: Bill): () => void;
+  /** Deletes a bill once Undo has had its moment, as `deleteGroup` does. Returns Undo. */
+  deleteBill(bill: Bill): () => void;
   /** Your name or UPI ID (Profile). */
   saveMe(change: { name?: string; upi?: string | null }): void;
   /** A friend request sent, accepted, ignored or taken back, or a friend dropped. */

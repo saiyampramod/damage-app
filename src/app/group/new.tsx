@@ -109,7 +109,8 @@ export default function NewGroupScreen() {
   useStore();
   const insets = useSafeAreaInsets();
   const { width: screenW } = useWindowDimensions();
-  const params = useLocalSearchParams<{ bill?: string; name?: string; id?: string }>();
+  // `ask=delete`: Settle up's ⋮ → Delete group lands here with its question already open.
+  const params = useLocalSearchParams<{ bill?: string; name?: string; id?: string; ask?: string }>();
   const found = params.id ? billById(params.id) : undefined;
   const editing = found?.kind === 'group' ? found : undefined;
   const forBill = !editing && params.bill ? billById(params.bill) : undefined;
@@ -135,7 +136,7 @@ export default function NewGroupScreen() {
   // Made early, by Share link or QR code on step 2 (they need a real group).
   const [madeId, setMadeId] = useState<string | null>(null);
   const [qr, setQr] = useState(false);
-  const [askDelete, setAskDelete] = useState(false);
+  const [askDelete, setAskDelete] = useState(params.ask === 'delete' && !!editing && editing.isOwner !== false);
   const [askLeave, setAskLeave] = useState(false);
   // Group settings: editing the name, kind and colour (else just the name and its pencil).
   const [editOpen, setEditOpen] = useState(false);

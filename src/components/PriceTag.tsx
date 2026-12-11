@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import type { PersonId } from '@/data/types';
 import { colors, radius, shadow, stroke } from '@/theme/tokens';
 
+import { BillIcon, type BillIconName } from './BillIcon';
 import { DashedLine } from './DashedLine';
 import { GroupBadge, type GroupMark } from './group/GroupBadge';
 import { wayColor } from './money/Signed';
@@ -16,8 +17,10 @@ import { Txt } from './Txt';
  * needs – the bill is waiting on you to do something (lime)
  * done  – settled or square (paper)
  *
- * The TONE decides the words and the number's colour. The FILL is decided by `kind` since 27 Oct
- * (the founder's call): a bill on its own is white (cream until the founder dropped it, 15 Nov), a group lime, a recurring bill black.
+ * The TONE decides the words and the number's colour. EVERY TAG IS LIME and THE SAME SIZE since 8 Dec
+ * (the founder: "let's make the bills all lime… all bills to be one size… uniform and clean"; the fill
+ * was by `kind` from 27 Oct: a bill white, a group lime, a recurring bill black). Where the hole was,
+ * a small icon for what the bill was for (`BillIcon`, Lucide's drawings; `billKind` picks it).
  *
  * A group is a stack of tags (the founder's drawing, 27 Oct): two whole tags behind it, each a step
  * higher and a step narrower, so their tops show above it as two bands (the nearer one a paler
@@ -53,6 +56,8 @@ type Props = {
    * every tag is the same size.
    */
   group?: TagGroup;
+  /** The small icon at the top, where the hole was. */
+  icon?: BillIconName;
   onPress?: () => void;
   onLongPress?: () => void;
   onAction?: () => void;
@@ -96,6 +101,8 @@ const TONES = {
 } as const;
 
 export const PRICE_TAG_WIDTH = 170;
+/** Every tag is exactly this tall, whatever is on it: two lines kept for the name, the footer at the bottom. */
+export const PRICE_TAG_HEIGHT = 246;
 /** How far the stack behind a group's tag shows above it: give a row of tags this much headroom. */
 export const STACK = 16;
 /** Each tag behind is this much higher, and this much narrower on each side, than the one in front. */
@@ -115,31 +122,25 @@ export function PriceTag({
   muted = false,
   value,
   group,
+  icon = 'receipt',
   onPress,
   onLongPress,
   onAction,
   tilt = 0,
   width = PRICE_TAG_WIDTH,
 }: Props) {
-  const base = TONES[tone];
-  const dark = kind === 'recur';
+  // Lime, slate ink and a slate button, whatever the tag is.
   const t = {
-    ...base,
-    fill: kind === 'group' ? colors.tagGroup : dark ? colors.tagRecur : colors.tagBill,
-    text: dark ? colors.onTagRecur : colors.ink,
-    soft: dark ? colors.onTagRecurSoft : colors.inkSoft,
-    rule: dark ? colors.onTagRecur : colors.line,
-    actionFill: dark ? colors.actionOnDark : colors.action,
-    actionText: dark ? colors.onActionOnDark : colors.onAction,
+    ...TONES[tone],
+    fill: colors.priceTag,
+    text: colors.ink,
+    soft: colors.inkSoft,
+    rule: colors.line,
+    actionFill: colors.action,
+    actionText: colors.onAction,
   };
-  // The number says which way it goes: bright green on a black tag (coming back), red on a white
-  // one (you owe). A lime tag (waiting on you) keeps its number black.
-  const way =
-    value === undefined || muted || tone === 'needs' || tone === 'done'
-      ? t.text
-      : dark
-        ? value >= 0 ? colors.inOnInk : colors.outOnInk
-        : wayColor(value);
+  // The number says which way it goes: green coming back, red you owe; black while it waits on you.
+  const way = value === undefined || muted || tone === 'needs' || tone === 'done' ? t.text : wayColor(value);
   const shown = people.slice(0, 3);
   const extra = people.length - shown.length;
 
@@ -177,12 +178,15 @@ export function PriceTag({
             styles.tag,
             {
               width,
+              height: PRICE_TAG_HEIGHT,
               backgroundColor: t.fill,
               transform: [{ translateX: pressed ? 3 : 0 }, { translateY: pressed ? 3 : 0 }],
               boxShadow: pressed ? 'none' : muted ? shadow.xs : shadow.m,
             },
           ]}>
-          <View style={styles.hole} />
+          <View style={styles.icon}>
+            <BillIcon name={icon} size={22} color={colors.ink} strokeWidth={2.1} />
+          </View>
           <View style={styles.kicker}>
             {group ? (
               <>
@@ -209,6 +213,8 @@ export function PriceTag({
           <Txt variant="small" color={t.text} numberOfLines={1}>
             {label}
           </Txt>
+          {/* Whatever's above, the rule and the footer sit at the bottom: every tag the same. */}
+          <View style={styles.fill} />
           <DashedLine thickness={2} color={t.rule} style={styles.rule} />
           <View style={styles.footer}>
             <View style={styles.faces}>
@@ -221,7 +227,7 @@ export function PriceTag({
                 <View
                   style={[
                     styles.face,
-                    { marginLeft: -6, borderColor: dark ? colors.onTagRecur : colors.line },
+                    { marginLeft: -6, borderColor: colors.line },
                   ]}>
                   <Txt variant="micro">+{extra}</Txt>
                 </View>
@@ -262,21 +268,27 @@ const styles = StyleSheet.create({
     borderWidth: stroke.m,
     borderColor: colors.line,
     borderRadius: radius.m,
-    paddingTop: 30,
+    paddingTop: 56,
     paddingHorizontal: 12,
     paddingBottom: 12,
   },
-  hole: {
+  /** Where the hole was: the bill's icon on a white badge, the app's outline and a small hard shadow
+      (the founder, 8 Dec: "can the icons be bigger and nicer"; it was an 18 icon in grey on the lime). */
+  icon: {
     position: 'absolute',
-    top: 8,
+    top: 9,
     alignSelf: 'center',
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     borderWidth: stroke.m,
     borderColor: colors.line,
-    backgroundColor: colors.page,
+    backgroundColor: colors.paper,
+    boxShadow: shadow.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  fill: { flex: 1 },
   title: { fontSize: 20, lineHeight: 23, marginTop: 3, minHeight: 46 },
   amount: { marginTop: 6 },
   /** One height with or without a group, so every tag is the same size. */
