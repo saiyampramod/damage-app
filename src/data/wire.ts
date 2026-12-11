@@ -32,6 +32,25 @@ export type WireTransfer = {
   done: boolean;
   got?: number;
   currency?: string;
+  /** When it was marked paid (ISO), on one that's done. */
+  paidAt?: string;
+};
+
+/**
+ * `GET /api/v1/activity` (bill-split PR #102): what happened on your bills and groups in the last
+ * 30 days, worked out from the rows themselves. Claims ride along; the app doesn't answer them yet.
+ */
+export type WireActivity = {
+  me: string;
+  events: {
+    kind: string;
+    person: string;
+    to?: string;
+    billId?: string;
+    groupId?: string;
+    amount?: number;
+    at: string;
+  }[];
 };
 
 export type WireBill = {
@@ -174,6 +193,7 @@ export function appTransfer(ids: Ids, t: WireTransfer): Transfer {
     amount: t.amount,
     done: !!t.done,
     ...(t.got ? { got: t.got } : {}),
+    ...(t.done && t.paidAt && !Number.isNaN(Date.parse(t.paidAt)) ? { paidAt: Date.parse(t.paidAt) } : {}),
   };
 }
 

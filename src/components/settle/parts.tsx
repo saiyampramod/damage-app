@@ -34,7 +34,7 @@ import type { PersonId } from '@/data/types';
 import { inr } from '@/lib/format';
 import { avatarColor, colors, gutter, radius, shadow, stroke } from '@/theme/tokens';
 
-import { Icon } from '../Icon';
+import { Icon, type IconName } from '../Icon';
 import { ShareLine } from '../receipt/parts';
 import { Txt } from '../Txt';
 
@@ -74,7 +74,7 @@ export function HeadRound({
   label,
   onPress,
 }: {
-  icon: 'pen' | 'back';
+  icon: IconName;
   label: string;
   onPress: () => void;
 }) {

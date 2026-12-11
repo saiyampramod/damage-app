@@ -32,6 +32,7 @@ import { LIVE } from './mode';
 import { lineId, type Receipt } from './receipt';
 import { setRemote, type FriendAction, type PaymentChange, type Remote } from './remote';
 import { getSession, updateUser } from './session';
+import { takeActivity } from './activity';
 import { applyFriends, codeOf, typedCode, type FriendsData } from './social';
 import * as store from './store';
 import type { Bill, PersonId } from './types';
@@ -55,6 +56,7 @@ import {
   type Ids,
   type WireBillAnswer,
   type WireBillList,
+  type WireActivity,
   type WireFriends,
   type WireGroupAnswer,
   type WireMe,
@@ -311,6 +313,34 @@ function refresh(b: Bill) {
   enqueue(b, async () => api.get<Answer>(bills(`/${await realId(b.id)}`)));
 }
 
+/**
+ * Delete a group or a bill once its Undo has had its moment (sent at once if the app goes to the
+ * back, `flushDeletes`). Returns the Undo, which calls it off.
+ */
+function deleteLater(x: Bill, kind: 'groups' | 'bills') {
+  const id = x.id;
+  let off = false;
+  const fire = () => {
+    clearTimeout(timer);
+    if (off || !pendingDeletes.has(id)) return;
+    pendingDeletes.delete(id);
+    enqueue(x, async () => {
+      await api.del(`/api/v1/${kind}/${await realId(id)}`);
+      resyncSoon();
+      return null;
+    });
+    settleIdle();
+  };
+  const timer = setTimeout(fire, DELETE_AFTER_MS);
+  pendingDeletes.set(id, fire);
+  return () => {
+    off = true;
+    clearTimeout(timer);
+    pendingDeletes.delete(id);
+    settleIdle();
+  };
+}
+
 const writer: Remote = {
   createBill(bill, receipt, { reveal, scanId }) {
     const temp = bill.id;
@@ -338,6 +368,10 @@ const writer: Remote = {
 
   receiptChanged(bill) {
     enqueue(bill, receiptJob(bill));
+  },
+
+  renameBill(bill) {
+    billWrite(bill, (id) => api.patch<WireBillAnswer>(bills(`/${id}`), { name: bill.name }));
   },
 
   billPeople(bill) {
@@ -412,27 +446,11 @@ const writer: Remote = {
   },
 
   deleteGroup(group) {
-    const id = group.id;
-    let off = false;
-    const fire = () => {
-      clearTimeout(timer);
-      if (off || !pendingDeletes.has(id)) return;
-      pendingDeletes.delete(id);
-      enqueue(group, async () => {
-        await api.del(`/api/v1/groups/${await realId(id)}`);
-        resyncSoon();
-        return null;
-      });
-      settleIdle();
-    };
-    const timer = setTimeout(fire, DELETE_AFTER_MS);
-    pendingDeletes.set(id, fire);
-    return () => {
-      off = true;
-      clearTimeout(timer);
-      pendingDeletes.delete(id);
-      settleIdle();
-    };
+    return deleteLater(group, 'groups');
+  },
+
+  deleteBill(bill) {
+    return deleteLater(bill, 'bills');
   },
 
   saveMe(change) {
@@ -525,17 +543,21 @@ type Fetched = {
   list: WireBillList;
   more: WirePerson[];
   friends: WireFriends | null;
+  /** The activity feed: null until the server has it (PR #102), or when it can't be read. */
+  activity: WireActivity | null;
   extra: Record<string, WireReceipt>;
 };
 
 async function fetchAll(): Promise<Fetched> {
-  const [list, ppl, friends] = await Promise.all([
+  const [list, ppl, friends, activity] = await Promise.all([
     api.get<WireBillList>(bills('?include=receipts')),
     optional(api.get<{ me: string; people: WirePerson[] }>('/api/v1/people')),
     optional(api.get<WireFriends>('/api/v1/friends')),
+    // Never holds the rest up: the bills load whether or not the feed can be read.
+    api.get<WireActivity>('/api/v1/activity').catch(() => null),
   ]);
   const extra = list.receipts ? {} : await receiptsOneByOne(list);
-  return { list, more: [...(ppl?.people ?? []), ...(friends?.friends ?? [])], friends, extra };
+  return { list, more: [...(ppl?.people ?? []), ...(friends?.friends ?? [])], friends, activity, extra };
 }
 
 function applyAll(f: Fetched) {
@@ -552,6 +574,7 @@ function applyAll(f: Fetched) {
     if (r && bill) baseline.set(bill, cloneReceipt(r));
   }
   takeFriends(f.friends);
+  takeActivity(f.activity);
 }
 
 let syncing: Promise<void> | null = null;
@@ -661,20 +684,39 @@ type ScanAnswer = { name?: string; date?: string; scanId?: string; receipt: Wire
  * "Can't reach Damage" while every JSON call got through (5 Dec), and the photo is small by now
  * (`lib/shrinkPhoto`, well under Vercel's 4.5 MB).
  */
-export async function scanReceipt(uri: string): Promise<Scanned> {
+/** How far the reader has got (bill-split docs/API.md, "Live progress"), for the reading screen. */
+export type ScanProgress = {
+  stage: 'reading' | 'totals' | 'checking' | 'rechecking';
+  items: string[];
+  why?: string;
+};
+
+/** Long enough for the server's own limit (60s) to answer first, with its own words. */
+const SCAN_TIMEOUT_MS = 70_000;
+
+export async function scanReceipt(uri: string, onProgress?: (p: ScanProgress) => void): Promise<Scanned> {
   let a: ScanAnswer;
+  // The reader streams how far it's got; a server without that answers as before.
+  const onLine = onProgress
+    ? (line: Record<string, unknown>) =>
+        onProgress({
+          stage: (line.stage as ScanProgress['stage']) ?? 'reading',
+          items: Array.isArray(line.items) ? line.items.map(String) : [],
+          why: typeof line.why === 'string' ? line.why : undefined,
+        })
+    : undefined;
   if (uri.startsWith('blob:') || uri.startsWith('data:')) {
     // The web build: the picker hands back a blob or data URL.
     const form = new FormData();
     const blob = await (await fetch(uri)).blob();
     form.append('image', blob, 'receipt.jpg');
-    a = await api.upload<ScanAnswer>('/api/v1/receipts/scan', form, { timeoutMs: 60_000 });
+    a = await api.upload<ScanAnswer>('/api/v1/receipts/scan', form, { timeoutMs: SCAN_TIMEOUT_MS, onLine });
   } else {
     const mimeType = /\.png$/i.test(uri) ? 'image/png' : 'image/jpeg';
     // The image tool's own bytes when the photo was shrunk; otherwise read back from the file.
     // The server strips a data URL's "data:…;base64," itself.
     const imageBase64 = photoDataFor(uri) ?? (await dataUrlOf(uri));
-    a = await api.post<ScanAnswer>('/api/v1/receipts/scan', { imageBase64, mimeType }, { timeoutMs: 60_000 });
+    a = await api.post<ScanAnswer>('/api/v1/receipts/scan', { imageBase64, mimeType }, { timeoutMs: SCAN_TIMEOUT_MS, onLine });
   }
   const r = appReceipt(ids(), { ...a.receipt, lines: a.receipt.lines.map((l) => ({ ...l, id: l.id ?? '' })) });
   // Fresh lines, nobody's yet. The reader's ids are placeholders: each line gets the phone's own.

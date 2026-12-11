@@ -4,7 +4,7 @@
  * Placeholder until the backend hands out real invite links: the code is made from the
  * group's name, and the QR is a pattern drawn from the code. It looks right but won't scan.
  */
-import { View } from 'react-native';
+import { View, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { G, Path, Rect } from 'react-native-svg';
 
 import { colors, stroke } from '@/theme/tokens';
@@ -71,10 +71,13 @@ export function InviteQR({
   code,
   size = 168,
   label = 'QR code to join the group',
+  style,
 }: {
   code: string;
   size?: number;
   label?: string;
+  /** Laid over the white frame: e.g. stretched to a row's height, the code centred in it. */
+  style?: StyleProp<ViewStyle>;
 }) {
   const logo = Math.round(size * 0.22);
   return (
@@ -82,44 +85,50 @@ export function InviteQR({
       accessible
       accessibilityRole="image"
       accessibilityLabel={label}
-      style={{
-        padding: 10,
-        borderWidth: stroke.m,
-        borderColor: colors.line,
-        borderRadius: 16,
-        backgroundColor: colors.paper,
-        alignSelf: 'center',
-      }}>
-      <Svg width={size} height={size} viewBox={`0 0 ${N + 2} ${N + 2}`}>
-        <Rect width={N + 2} height={N + 2} fill={colors.paper} />
-        <Path d={cells(code)} fill={colors.ink} />
-        <Finder x={0} y={0} />
-        <Finder x={N - 7} y={0} />
-        <Finder x={0} y={N - 7} />
-      </Svg>
-      <View
-        style={{
-          position: 'absolute',
-          left: 10 + (size - logo) / 2,
-          top: 10 + (size - logo) / 2,
-          width: logo,
-          height: logo,
-          borderRadius: 10,
+      style={[
+        {
+          padding: 10,
           borderWidth: stroke.m,
           borderColor: colors.line,
-          backgroundColor: colors.brand,
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}>
-        <Svg width={logo * 0.55} height={logo * 0.55} viewBox="0 0 24 24" fill="none">
-          <Path
-            d="M3 15l3-3 3 3 3-3 3 3 3-3 3 3"
-            stroke={colors.ink}
-            strokeWidth={3}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+          borderRadius: 16,
+          backgroundColor: colors.paper,
+          alignSelf: 'center',
+        },
+        style,
+      ]}>
+      {/* The code and its logo together, so the logo stays on the code's centre however big the frame. */}
+      <View style={{ width: size, height: size }}>
+        <Svg width={size} height={size} viewBox={`0 0 ${N + 2} ${N + 2}`}>
+          <Rect width={N + 2} height={N + 2} fill={colors.paper} />
+          <Path d={cells(code)} fill={colors.ink} />
+          <Finder x={0} y={0} />
+          <Finder x={N - 7} y={0} />
+          <Finder x={0} y={N - 7} />
         </Svg>
+        <View
+          style={{
+            position: 'absolute',
+            left: (size - logo) / 2,
+            top: (size - logo) / 2,
+            width: logo,
+            height: logo,
+            borderRadius: 10,
+            borderWidth: stroke.m,
+            borderColor: colors.line,
+            backgroundColor: colors.brand,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}>
+          <Svg width={logo * 0.55} height={logo * 0.55} viewBox="0 0 24 24" fill="none">
+            <Path
+              d="M3 15l3-3 3 3 3-3 3 3 3-3 3 3"
+              stroke={colors.ink}
+              strokeWidth={3}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </Svg>
+        </View>
       </View>
     </View>
   );

@@ -36,7 +36,7 @@ import { ME } from '@/data/mock';
 import { letterOf, nameOf } from '@/data/quick';
 import type { Bill, PersonId } from '@/data/types';
 import { inr, shortDate } from '@/lib/format';
-import { avatarColor, colors, gutter, shadow, stroke } from '@/theme/tokens';
+import { avatarColor, colors, gutter, radius, shadow, stroke } from '@/theme/tokens';
 
 import { Icon } from '../Icon';
 import { PeekRow } from '../PeekRow';
@@ -141,10 +141,10 @@ export function Tile({
 }) {
   const inner = (
     <>
-      <Txt variant="label" numberOfLines={1}>
+      <Txt variant="small" color={colors.inkSoft} numberOfLines={1}>
         {label}
       </Txt>
-      <Txt variant="amount" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={styles.num}>
+      <Txt variant="title" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={styles.num}>
         {value}
       </Txt>
     </>
@@ -341,20 +341,22 @@ const styles = StyleSheet.create({
     boxShadow: shadow.s,
   },
   goPressed: { transform: [{ translateX: 3 }, { translateY: 3 }], boxShadow: 'none' },
-  tiles: { flexDirection: 'row', gap: 12, paddingHorizontal: gutter, marginTop: 20 },
+  tiles: { flexDirection: 'row', gap: 12, paddingHorizontal: gutter, marginTop: 16 },
+  // Small boxes (the founder, 5 Dec: "make the boxes smaller"): the label over the number, no
+  // more room than they need; it was a 92-tall box with the number at 26.
   tile: {
     flex: 1,
-    minHeight: 92,
-    padding: 14,
-    justifyContent: 'space-between',
+    gap: 2,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
     borderWidth: stroke.m,
     borderColor: colors.ink,
-    borderRadius: 20,
+    borderRadius: radius.m,
     backgroundColor: colors.paper,
-    boxShadow: shadow.m,
+    boxShadow: shadow.s,
   },
   tileMine: { backgroundColor: colors.highlight },
-  tilePressed: { transform: [{ translateX: 2 }, { translateY: 2 }], boxShadow: shadow.s },
+  tilePressed: { transform: [{ translateX: 3 }, { translateY: 3 }], boxShadow: 'none' },
   title: {
     flexDirection: 'row',
     alignItems: 'baseline',

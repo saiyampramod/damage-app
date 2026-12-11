@@ -8,10 +8,14 @@
  * should look the same as in Bills"): `as` swaps in that amount, its words and its tag colour,
  * and a group gets its own badge and "Group · 4 bills".
  *
- * `card` (Bills' MORE BILLS, the founder's call, 27 Oct): the same content as a card like a bill on
- * a group's page (outline, hard shadow, a chevron), filled with the colour of its price tag: a
- * bill white (cream until 15 Nov), a group lime. A settled one is white, faded, with no shadow. A person's page uses the
- * same cards (the founder, 28 Oct: "the same as the more bills section").
+ * `card` (Bills' MORE BILLS, the founder's call, 27 Oct): a card like a bill on a group's page
+ * (outline, hard shadow, a chevron), lime like the price tags with the tag's icon badge (8 Dec). A
+ * bill's card names both its numbers (the founder, 8 Dec: "I am confused with the info here"; option
+ * 1 of the "Bill Card Options" artifact): "27 Nov · Bill ₹6,200" under the name, and on the right what
+ * it means for you, the words first ("Jay owes you") and your amount under them, green or red; with
+ * no money of yours to move, just the words ("Tag your items", a tick and "Settled"). A settled one
+ * is the lime washed out, never faded. A person's page uses the same cards (the founder, 28 Oct:
+ * "the same as the more bills section").
  *
  * A group's card is a stack (the founder, 27 Oct): two more cards behind it, EXACTLY its size, each
  * shifted a step so their edges show (a pale lime one, then a white one), like a deck. Where they
@@ -33,12 +37,13 @@ import type { Bill } from '@/data/types';
 import { inr, shortDate } from '@/lib/format';
 import { colors, fonts, gutter, shadow, stroke } from '@/theme/tokens';
 
+import { BillIcon } from './BillIcon';
 import { miniTone, tagFor } from './billTag';
 import { GroupBadge } from './group/GroupBadge';
 import { Icon } from './Icon';
 import { KIND_ICON } from './group/kinds';
 import { BillTag, type MiniTone } from './ledger/parts';
-import { Signed, signed } from './money/Signed';
+import { Signed, signed, wayColor } from './money/Signed';
 import { Txt } from './Txt';
 
 /**
@@ -52,7 +57,7 @@ const STEP = 3;
 /** A card's padding on the left. */
 const CARD_PAD = 12;
 /** Room for the card's hard shadow inside the swipe's clipping box (`shadow.s` is 3px). */
-const SHADOW = 3;
+const SHADOW = 4;
 /** How far a card slides aside to show "Settle up" under it. */
 const SETTLE_W = 112;
 /** The gap between the slid card and the lime "Settle up" under it. */
@@ -141,15 +146,29 @@ export function BillLine({
       : undefined;
   const date = shortDate(new Date(`${bill.date}T12:00:00`));
   const sub = isGroup ? `Group · ${billsIn(bill.id).length} bills` : `${date} · ${inr(bill.total)}`;
+  // A bill's card says which number is which (the founder, 8 Dec): "27 Nov · Bill ₹6,200".
+  const billCard = card && !isGroup;
+  const day = date.replace(/^\S+ /, '');
+  const words = t.label ? t.label[0].toUpperCase() + t.label.slice(1) : '';
   // Like its tag: only what you owe is red; money coming back stays black (no green on bills).
   const coloured = t.value !== undefined && !t.muted && t.value <= -0.5;
+  // A card reads like the bill's price tag (the founder, 8 Dec: "I want these also to match how the
+  // big bills are shown"): lime, the tag's white icon badge in place of the small ₹ tag, and the
+  // number red when you owe, green when it's coming back, as the tag has it.
+  const tagWay = card && t.value !== undefined && !t.muted && Math.abs(t.value) >= 0.5;
   // On a white or lime card the second line takes the softer ink, not the light grey, so it reads.
-  const filled = card && !t.muted;
+  const filled = card;
   const inner = (
     <>
-      <BillTag tone={tone} />
+      {card && !isGroup ? (
+        <View style={[styles.badge, t.muted && styles.badgeOff]}>
+          <BillIcon name={own.icon ?? 'receipt'} size={22} color={colors.ink} strokeWidth={2.1} />
+        </View>
+      ) : (
+        <BillTag tone={tone} />
+      )}
       <View style={styles.text}>
-        <Txt variant="rowTitle" color={t.muted ? colors.inkMuted : colors.ink} numberOfLines={1}>
+        <Txt variant="rowTitle" color={t.muted && !card ? colors.inkMuted : colors.ink} numberOfLines={1}>
           {bill.name}
         </Txt>
         <View style={styles.sub}>
@@ -159,29 +178,68 @@ export function BillLine({
             color={filled ? colors.inkSoft : colors.inkHint}
             numberOfLines={1}
             style={{ flexShrink: 1 }}>
-            {sub}
+            {billCard ? (
+              <>
+                {day} · Bill{' '}
+                <Txt variant="rowSub" color={colors.ink} style={styles.total}>
+                  {inr(bill.total)}
+                </Txt>
+              </>
+            ) : (
+              sub
+            )}
           </Txt>
         </View>
       </View>
       <View style={styles.right}>
-        {coloured ? (
+        {billCard ? (
+          tagWay ? (
+            // What it means for you, then your amount under it: the words say which way.
+            <>
+              <Txt variant="small" color={colors.ink} numberOfLines={1}>
+                {words}
+              </Txt>
+              <Txt variant="rowTitle" color={wayColor(t.value!)}>
+                {inr(Math.abs(t.value!))}
+              </Txt>
+            </>
+          ) : (
+            // Nothing of yours to pay or collect: just what it's waiting on, or that it's done.
+            <View style={styles.state}>
+              {t.muted ? <Icon name="check" size={14} strokeWidth={3} color={colors.ink} /> : null}
+              <Txt variant="label" color={colors.ink} numberOfLines={1}>
+                {words}
+              </Txt>
+            </View>
+          )
+        ) : tagWay ? (
+          <Txt variant="rowTitle" color={wayColor(t.value!)}>
+            {signed(t.value!)}
+          </Txt>
+        ) : coloured ? (
           <Signed value={t.value!} />
         ) : (
-          <Txt variant="rowTitle" color={t.muted ? colors.inkMuted : colors.ink}>
+          <Txt variant="rowTitle" color={t.muted && !card ? colors.inkMuted : colors.ink}>
             {t.amount}
           </Txt>
         )}
-        <Txt variant="small" color={colors.inkSoft} numberOfLines={1}>
-          {t.label}
-        </Txt>
+        {billCard ? null : (
+          <Txt variant="small" color={colors.inkSoft} numberOfLines={1}>
+            {t.label}
+          </Txt>
+        )}
       </View>
     </>
   );
-  const a11y = `${bill.name}, ${sub}. ${t.amount}, ${t.label}`;
+  const a11y = billCard
+    ? `${bill.name}, ${day}, bill ${inr(bill.total)}. ${words}${tagWay ? ` ${inr(Math.abs(t.value!))}` : ''}`
+    : `${bill.name}, ${sub}. ${t.amount}, ${t.label}`;
 
   if (card) {
-    const fill = t.muted ? colors.paper : isGroup ? colors.tagGroup : colors.tagBill;
-    const edge = t.muted ? colors.chipEdge : colors.line;
+    // Lime like every price tag. A settled one is the lime washed out, its words at full strength:
+    // faded to half they were hard to read (the founder, 8 Dec: "improve the readability").
+    const fill = t.muted ? colors.priceTagSettled : colors.priceTag;
+    const edge = colors.line;
     // A bill has a Settle up once its damage is revealed, settled or not.
     const canSwipe = swipeToSettle && !isGroup && (bill.status === 'wait' || bill.status === 'settled');
     const settleUp = () => {
@@ -208,7 +266,7 @@ export function BillLine({
           pressed && !t.muted && !sliding && styles.cardPressed,
         ]}>
         {inner}
-        <Icon name="chevron" size={18} strokeWidth={2.6} color={colors.inkHint} />
+        <Icon name="chevron" size={18} strokeWidth={2.6} color={colors.inkSoft} />
       </Pressable>
     );
     return (
@@ -313,12 +371,30 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingLeft: CARD_PAD,
     paddingRight: 10,
-    borderWidth: stroke.s,
+    borderWidth: stroke.m,
     borderColor: colors.line,
     borderRadius: 18,
-    boxShadow: shadow.s,
+    boxShadow: shadow.m,
   },
-  cardOff: { boxShadow: 'none', borderColor: colors.chipEdge },
+  /** Settled: the washed-out lime (its fill) and the tag's smaller shadow; never faded, so it reads. */
+  cardOff: { boxShadow: shadow.xs },
+  /** The tag's icon badge: white, the app's outline and a small hard shadow. */
+  badge: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: stroke.m,
+    borderColor: colors.line,
+    backgroundColor: colors.paper,
+    boxShadow: shadow.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeOff: { boxShadow: 'none' },
+  /** The bill's total on a card, in full ink after the softer "27 Nov · Bill". */
+  total: { fontFamily: fonts.bodyHeavy },
+  /** A card's words with nothing to pay: a tick before "Settled". */
+  state: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   /** The swipe clips what slides past the card's edges; this keeps the hard shadow inside it. */
   swipeBox: { marginRight: -SHADOW, marginBottom: -SHADOW, paddingRight: SHADOW, paddingBottom: SHADOW },
   /** Under the card, on its right: lime, the card's height, outline, corners and shadow. */
@@ -328,10 +404,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.go,
-    borderWidth: stroke.s,
+    borderWidth: stroke.m,
     borderColor: colors.line,
     borderRadius: 18,
-    boxShadow: shadow.s,
+    boxShadow: shadow.m,
   },
   settleText: { fontFamily: fonts.bodyHeavy, fontSize: 16, lineHeight: 20, color: colors.onGo },
   cardPressed: { transform: [{ translateX: 2 }, { translateY: 2 }], boxShadow: 'none' },

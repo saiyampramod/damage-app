@@ -3,8 +3,10 @@
  * they've paid you (Yes marks it received, Not yet tells them it hasn't arrived) and friend
  * requests. Under it, what happened on your bills and with your friends in the last 30 days.
  *
- * Live mode: only friend requests (real, from the server). Claims and the feed stay empty until
- * the server has an activity endpoint, so nothing here is made up from the example bills.
+ * Live mode: friend requests, and the feed from the server's `GET /api/v1/activity` (bill-split PR
+ * #102: who added you, who revealed a bill, every payment marked, with its time), taken in by the
+ * sync (`takeActivity`). Nothing is made up from the example bills. Claims ("says they've paid
+ * you") stay empty until the app can answer them on the server (`PUT /api/v1/claims/{id}`).
  */
 import { ME, bills } from './mock';
 import { LIVE } from './mode';
@@ -12,6 +14,7 @@ import { NEEDS_YOU } from './money';
 import { friendEvents, requestsIn } from './social';
 import { notify, openItems, type Item } from './store';
 import type { PersonId } from './types';
+import { toApp, type WireActivity } from './wire';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -95,6 +98,30 @@ if (!LIVE) seed();
 /** Confirmed or turned down here, newest first (Undo puts a confirmed one back). */
 const mine: Event[] = [];
 
+/** Live mode: the server's feed, as of the last sync. */
+let fromServer: Event[] = [];
+
+/**
+ * The server's activity, in the app's ids and shapes (the sync calls it). Kinds the app has no line
+ * for yet (joined, a claim answered) are left out; friend events come from the friends list.
+ */
+export function takeActivity(a: WireActivity | null | undefined) {
+  if (!a) return;
+  const ids = { me: a.me };
+  const out: Event[] = [];
+  a.events.forEach((e, i) => {
+    const at = Date.parse(e.at);
+    if (Number.isNaN(at) || !e.billId) return;
+    const person = toApp(ids, e.person);
+    const id = `srv-${e.kind}-${e.billId}-${i}-${at}`;
+    if (e.kind === 'added' || e.kind === 'revealed') out.push({ id, kind: e.kind, person, billId: e.billId, at });
+    else if (e.kind === 'paid' && e.to && e.amount)
+      out.push({ id, kind: 'paid', person, to: toApp(ids, e.to), billId: e.billId, amount: e.amount, at });
+  });
+  fromServer = out;
+  notify();
+}
+
 export const pendingClaims = () => claims;
 
 /** You said yes to a claim: it shows under Today as a payment to you. Returns its undo. */
@@ -123,7 +150,7 @@ export const needsOk = () => claims.length + requestsIn().length;
 /** Everything in the last 30 days, newest first. */
 export function feed(): Event[] {
   const cut = Date.now() - KEEP_DAYS * DAY;
-  return [...mine, ...friendEvents(), ...earlier]
+  return [...mine, ...friendEvents(), ...earlier, ...fromServer]
     .filter((e) => e.at >= cut)
     .sort((a, b) => b.at - a.at);
 }

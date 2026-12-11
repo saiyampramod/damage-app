@@ -43,6 +43,8 @@ export type Transfer = {
    * (29 Oct). What's left is `amount - got`; once it's all in, the payment is done.
    */
   got?: number;
+  /** When it was marked paid (ms), on one that's done, from the server (`paidAt`). Live mode only. */
+  paidAt?: number;
 };
 
 /**

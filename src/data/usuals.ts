@@ -64,6 +64,9 @@ function exampleUsuals(lines: Line[]): Usual[] {
   });
 }
 
+/** Off for now (the founder, 9 Dec): no usuals card on Items, and nothing asked of the server. */
+export const SHOW_USUALS = false;
+
 /**
  * Your usuals on this bill that you can still take: on a line that's there, that you're not on
  * yet, with room. Empty once the damage is revealed or after Not now.
@@ -72,7 +75,8 @@ export function useUsuals(bill: Bill): { usuals: Usual[]; notNow: () => void } {
   // Reads the receipt as it changes in place: not to be memoised by the React Compiler.
   'use no memo';
   const lines = receiptOf(bill.id)?.lines ?? [];
-  const open = bill.status !== 'wait' && bill.status !== 'settled' && !notNow.has(bill.id);
+  const open =
+    SHOW_USUALS && bill.status !== 'wait' && bill.status !== 'settled' && !notNow.has(bill.id);
   const lineIds = lines.map((l) => l.id).join(',');
   const [fetched, setFetched] = useState<{ bill: string; usuals: Usual[] }>();
   const [, redraw] = useState(0);

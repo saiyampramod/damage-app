@@ -18,6 +18,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { Icon, type IconName } from '@/components/Icon';
 import { TearTile } from '@/components/TearTile';
 import { Txt } from '@/components/Txt';
+import type { ScanProgress } from '@/data/sync';
 import { inr } from '@/lib/format';
 import { colors, gutter, stroke } from '@/theme/tokens';
 
@@ -33,6 +34,15 @@ import { colors, gutter, stroke } from '@/theme/tokens';
  * says nothing about its progress, so the number is paced to how long it usually takes (`expectMs`):
  * quick at first, slowing as it nears 95, never past it on its own; when the work is `done` it runs
  * up to 100, holds a moment, then `onDone` takes the screen away. The line under it follows the number.
+ *
+ * REAL PROGRESS (the founder, 8 Dec: "the loading screen should be representing it or else people
+ * will think the app is stuck"): in live mode the reader streams how far it's got (`progress`): each
+ * item's name as it's read, then the totals, the check, and a second, careful read when the first
+ * didn't add up. The number then sits inside that stage's band (`BANDS`), moving with the items
+ * found, never going back; the line under it says the stage ("Found 4 items"), the newest item's
+ * name flashes under that, and if it reads again it says why. Without progress it's paced as before.
+ * And under it all, a cheeky line that changes every few seconds (`QUIPS`, his: "duhhh the phone's
+ * not hanging chill out", "watchu looking at the scan's takes a minute, just like you").
  */
 
 type Kind = { title: string; icon: IconName; gst: number; lines: [string, number, number][] };
@@ -50,6 +60,49 @@ const KINDS: Kind[] = [
 ];
 
 const STEPS = ['Finding the items', 'Spotting GST and service', 'Adding it up'];
+
+/** Where the number may be in each stage: [lowest, highest]. Reading moves up with the items found. */
+const BANDS: Record<ScanProgress['stage'], [number, number]> = {
+  reading: [8, 70],
+  totals: [72, 82],
+  checking: [84, 90],
+  rechecking: [86, 96],
+};
+
+/** The cheeky lines, one every few seconds (the founder's first two, then more in that voice). Each
+    fits on one line of a phone, or breaks where it reads well (`\n`), so no word is left alone. */
+const QUIPS = [
+  'Duhhh, the phone’s not hanging. Chill out.',
+  'Watchu looking at?\nScans take a minute. Just like you.',
+  'Counting every naan. Yes, even yours.',
+  'Reading faster than your friends pay you back.',
+  'No, it didn’t crash. Breathe.',
+  'Squinting at thermal paper so you don’t have to.',
+  'Doing the maths nobody at the table wanted to.',
+  'Hunting down whoever ordered the extra mojito.',
+  'Patience. The waiter took 40 minutes too.',
+  'This receipt has more drama\nthan your group chat.',
+  'Still reading. Silently judging your order.',
+  'Splitting hairs. And bills.',
+];
+const QUIP_MS = 3400;
+
+/** What the line under the number says at each stage. */
+function stageWords(p: ScanProgress): string {
+  const n = p.items.length;
+  if (p.stage === 'reading') return n ? `Found ${n} ${n === 1 ? 'item' : 'items'}` : 'Finding the items';
+  if (p.stage === 'totals') return 'Spotting GST and service';
+  if (p.stage === 'checking') return 'Adding it up';
+  return 'Didn’t add up. Reading it again, carefully';
+}
+
+/** The lowest the number may be for this much progress. */
+function floorOf(p: ScanProgress): number {
+  const [lo, hi] = BANDS[p.stage];
+  if (p.stage !== 'reading') return lo;
+  // Each item found moves it along, quickly at first: 12 items is most of the way.
+  return Math.round(lo + (hi - 10 - lo) * (1 - Math.exp(-p.items.length / 5)));
+}
 
 /** One pass of the scan line, top to bottom or back. */
 const PASS_MS = 1400;
@@ -69,8 +122,11 @@ const HOLD_MS = 260;
  * The percentage: CEILING · (1 − e^(−t/τ)), with τ set so it's at about 85 when `expectMs` is up; then,
  * once `done`, a straight run to 100. Whole numbers only, so it doesn't redraw more than it changes.
  */
-function usePercent(done: boolean, expectMs: number, onDone: () => void) {
+function usePercent(done: boolean, expectMs: number, onDone: () => void, progress?: ScanProgress | null) {
   const [pct, setPct] = useState(0);
+  // The stage band, read by the timer without restarting it.
+  const band = useRef<[number, number] | null>(null);
+  band.current = progress ? [floorOf(progress), BANDS[progress.stage][1]] : null;
   const now = useRef(0);
   const start = useRef(0);
   const finish = useRef<{ from: number; at: number } | null>(null);
@@ -96,7 +152,10 @@ function usePercent(done: boolean, expectMs: number, onDone: () => void) {
           hold = setTimeout(() => latest.current(), HOLD_MS);
         }
       } else {
-        v = Math.floor(CEILING * (1 - Math.exp(-(Date.now() - start.current) / tau)));
+        const paced = Math.floor(CEILING * (1 - Math.exp(-(Date.now() - start.current) / tau)));
+        const b = band.current;
+        // With real progress: never below what's been done, never past the stage's end, never back.
+        v = b ? Math.max(now.current, Math.min(b[1], Math.max(b[0], paced))) : paced;
       }
       if (v !== now.current) {
         now.current = v;
@@ -112,13 +171,43 @@ function usePercent(done: boolean, expectMs: number, onDone: () => void) {
 }
 
 /** The line under the percentage, following it. */
-function Steps({ pct }: { pct: number }) {
-  const i = pct < 40 ? 0 : pct < 75 ? 1 : 2;
+function Steps({ pct, progress }: { pct: number; progress?: ScanProgress | null }) {
+  const words = progress ? stageWords(progress) : STEPS[pct < 40 ? 0 : pct < 75 ? 1 : 2];
+  const newest = progress?.stage === 'reading' ? progress.items[progress.items.length - 1] : undefined;
   return (
     <View style={styles.steps}>
-      <Animated.View key={i} entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)} style={styles.step}>
-        <Txt variant="body" color={colors.onOwedSoft} style={styles.center}>
-          {STEPS[i]}
+      <View style={styles.stepBox}>
+        <Animated.View key={words} entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)} style={styles.step}>
+          <Txt variant="body" color={colors.onOwedSoft} style={styles.center}>
+            {words}
+          </Txt>
+        </Animated.View>
+      </View>
+      <View style={styles.found}>
+        {newest ? (
+          <Animated.View key={newest + progress!.items.length} entering={FadeIn.duration(200)} exiting={FadeOut.duration(140)}>
+            <Txt variant="bodyStrong" color={colors.brand} numberOfLines={1} style={styles.center}>
+              + {newest}
+            </Txt>
+          </Animated.View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** A cheeky line under it all, a new one every few seconds, starting somewhere different each time. */
+function Quip() {
+  const [i, setI] = useState(() => Math.floor(Math.random() * QUIPS.length));
+  useEffect(() => {
+    const id = setInterval(() => setI((k) => (k + 1) % QUIPS.length), QUIP_MS);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <View style={styles.quip}>
+      <Animated.View key={i} entering={FadeIn.duration(260)} exiting={FadeOut.duration(180)}>
+        <Txt variant="body" color={colors.onOwedSoft} style={[styles.center, styles.quipText]}>
+          {QUIPS[i]}
         </Txt>
       </Animated.View>
     </View>
@@ -201,15 +290,18 @@ export function ReadingScreen({
   done,
   expectMs,
   onDone,
+  progress,
 }: {
   /** The reader has answered (or demo mode's moment is up): run to 100 and go. */
   done: boolean;
   /** About how long the work takes, to pace the percentage. */
   expectMs: number;
   onDone: () => void;
+  /** How far the reader has really got, when it says (live mode). */
+  progress?: ScanProgress | null;
 }) {
   const insets = useSafeAreaInsets();
-  const pct = usePercent(done, expectMs, onDone);
+  const pct = usePercent(done, expectMs, onDone, progress);
   const [box, setBox] = useState(0);
   const [kind, setKind] = useState(0);
 
@@ -286,9 +378,12 @@ export function ReadingScreen({
             <Txt variant="title" color={colors.onAction} style={styles.center}>
               Reading the bill
             </Txt>
-            <Steps pct={pct} />
+            <Steps pct={pct} progress={progress} />
           </View>
         </View>
+      </View>
+      <View style={[styles.quipWrap, { bottom: insets.bottom + 44 }]} pointerEvents="none">
+        <Quip />
       </View>
     </Animated.View>
   );
@@ -343,6 +438,12 @@ const styles = StyleSheet.create({
   logo: { transform: [{ rotate: '-6deg' }] },
   words: { alignItems: 'center', gap: 4 },
   pct: { fontVariant: ['tabular-nums'], marginBottom: 2 },
-  steps: { height: 22, alignSelf: 'stretch', minWidth: 240 },
+  steps: { alignSelf: 'stretch', minWidth: 240 },
+  stepBox: { height: 22 },
   step: { ...StyleSheet.absoluteFill, alignItems: 'center' },
+  /** The newest item read, in lime, room kept for it so nothing jumps. */
+  found: { height: 24, marginTop: 4, alignItems: 'center', paddingHorizontal: gutter },
+  quipWrap: { position: 'absolute', left: gutter, right: gutter },
+  quip: { minHeight: 40, justifyContent: 'center' },
+  quipText: { fontStyle: 'italic' },
 });

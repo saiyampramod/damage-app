@@ -15,6 +15,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import Animated, { Extrapolation, interpolate, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Pattern, Rect, Stop } from 'react-native-svg';
 
@@ -34,6 +35,11 @@ const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
 /** Back on the left, the screen's name in the middle, round buttons on the right; the page scrolls under a bottom bar. */
 export function Frame({
   title,
+  titleLeft = false,
+  tint,
+  tintUntil,
+  head,
+  onScroll,
   right,
   bar,
   overlay,
@@ -41,6 +47,22 @@ export function Frame({
   children,
 }: {
   title: string;
+  /** The title right after Back, as the website's bill page has it, for a top line with a lot on the right. */
+  titleLeft?: boolean;
+  /** A colour for the top line and the status bar behind it (the tagging screen's `tabBand`). */
+  tint?: string;
+  /**
+   * How far the page scrolls before the tint has gone under the top line: the tint stays while the
+   * coloured part of the page is under it, then fades to the page's white as that part's bottom
+   * arrives (the founder, 9 Dec: "turn into white on scroll… when it touches the white").
+   */
+  tintUntil?: number;
+  /** What stays put under the top line while the page below it scrolls (the tagging screen's lime
+   * top, its tabs and the step's own header). */
+  head?: ReactNode;
+  /** Told each time the page scrolls, how far down it is and how far it can go (the tagging screen's
+   * bottom bar slides away going down and back going up). */
+  onScroll?: (y: number, max: number) => void;
   right?: ReactNode;
   bar?: ReactNode;
   overlay?: ReactNode;
@@ -48,9 +70,22 @@ export function Frame({
   children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  // How far the page has scrolled, for the tint (no re-render while scrolling).
+  const scrolled = useSharedValue(0);
+  const tintFade = useAnimatedStyle(() =>
+    tintUntil === undefined
+      ? { opacity: 1 }
+      : { opacity: interpolate(scrolled.value, [tintUntil - TINT_FADE, tintUntil], [1, 0], Extrapolation.CLAMP) },
+  );
   return (
     <View style={{ flex: 1 }}>
       <DottedBackground />
+      {tint ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.tint, { height: insets.top + 52, backgroundColor: tint }, tintFade]}
+        />
+      ) : null}
       <View style={[styles.top, { marginTop: insets.top }]}>
         <Pressable
           onPress={goBack}
@@ -59,19 +94,38 @@ export function Frame({
           style={styles.back}>
           <Icon name="back" size={24} strokeWidth={2.6} color={colors.ink} />
         </Pressable>
-        <View style={styles.titleWrap} pointerEvents="none">
-          <Txt variant="rowTitle" accessibilityRole="header" numberOfLines={1} style={styles.title}>
+        <View style={titleLeft ? styles.titleLeft : styles.titleWrap} pointerEvents="none">
+          <Txt
+            variant="rowTitle"
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={titleLeft ? null : styles.title}>
             {title}
           </Txt>
         </View>
         <View style={styles.right}>{right}</View>
       </View>
+      {head}
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingBottom: insets.bottom + (bar ? 120 : 40) }}
         keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
+        showsVerticalScrollIndicator={false}
+        onScroll={
+          tint || onScroll
+            ? (e) => {
+                const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+                if (tint) scrolled.value = contentOffset.y;
+                onScroll?.(contentOffset.y, contentSize.height - layoutMeasurement.height);
+              }
+            : undefined
+        }
+        scrollEventThrottle={tint || onScroll ? 16 : undefined}>
+        {/* The tint behind the top of the page too, so pulling it down (iOS's bounce) shows more of
+            the colour, never a white gap under the top line (the founder, 9 Dec: "I don't want
+            that happening"). */}
+        {tint ? <View pointerEvents="none" style={[styles.tintAbove, { backgroundColor: tint }]} /> : null}
         {children}
       </ScrollView>
       {bar}
@@ -80,17 +134,23 @@ export function Frame({
   );
 }
 
+/** How many points of scrolling the top line's tint takes to fade to white (`Frame` `tintUntil`). */
+const TINT_FADE = 24;
+
 /** A round button on the right of the top line, with a small lime count on it. */
 export function HeadButton({
   icon,
   label,
   onPress,
   count,
+  bare = false,
 }: {
   icon: IconName;
   label: string;
   onPress: () => void;
   count?: number;
+  /** Just the icon, no round button round it (the tagging screen's top line, the founder, 9 Dec). */
+  bare?: boolean;
 }) {
   return (
     <Pressable
@@ -98,10 +158,12 @@ export function HeadButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={4}
-      style={({ pressed }) => [styles.headBtn, pressed && styles.pressedSmall]}>
-      <Icon name={icon} size={18} color={colors.ink} />
+      style={({ pressed }) =>
+        bare ? [styles.headBare, pressed && { opacity: 0.5 }] : [styles.headBtn, pressed && styles.pressedSmall]
+      }>
+      <Icon name={icon} size={bare ? 22 : 18} strokeWidth={bare ? 2.4 : undefined} color={colors.ink} />
       {count ? (
-        <View style={styles.headBadge}>
+        <View style={bare ? styles.headBadgeBare : styles.headBadge}>
           <Badge text={String(count)} />
         </View>
       ) : null}
@@ -712,6 +774,9 @@ const styles = StyleSheet.create({
     paddingRight: 10,
   },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  tint: { position: 'absolute', top: 0, left: 0, right: 0 },
+  /** Above the page's first line, taller than any pull. */
+  tintAbove: { position: 'absolute', top: -2000, height: 2000, left: 0, right: 0 },
   titleWrap: {
     position: 'absolute',
     left: 100,
@@ -723,6 +788,7 @@ const styles = StyleSheet.create({
   },
   title: { textAlign: 'center' },
   right: { flexDirection: 'row', gap: 10 },
+  titleLeft: { flex: 1, minWidth: 0, paddingLeft: 2, paddingRight: 10 },
   headBtn: {
     width: 40,
     height: 40,
@@ -735,6 +801,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   headBadge: { position: 'absolute', top: -6, right: -6 },
+  headBare: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  headBadgeBare: { position: 'absolute', top: -2, right: -4 },
   pressed: { transform: [{ translateX: 2 }, { translateY: 2 }], boxShadow: 'none' },
   pressedSmall: { transform: [{ translateX: 1 }, { translateY: 1 }], boxShadow: 'none' },
   heavy: { fontFamily: fonts.bodyHeavy },

@@ -10,6 +10,7 @@ import { billById, groupColor } from '@/data/store';
 import { inr } from '@/lib/format';
 
 import type { TagModel } from './billTag';
+import { kindOfText } from './billKind';
 import { KIND_ICON } from './group/kinds';
 
 const EVERY = { weekly: 'weekly', monthly: 'monthly', yearly: 'yearly' } as const;
@@ -19,6 +20,8 @@ export function recurTag(r: Recurring): TagModel {
   return {
     tone: 'done',
     kind: 'recur',
+    // Rent is a house, Wi-Fi the wifi mark; anything else the repeat arrows.
+    icon: kindOfText(r.name) ?? 'repeat',
     kicker: group ? EVERY[r.repeat] : `Recurring · ${EVERY[r.repeat]}`,
     amount: r.amount === null ? 'Varies' : inr(r.amount),
     label: `Next on ${dueText(nextDue(r))}`,

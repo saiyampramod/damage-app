@@ -18,8 +18,9 @@ import { letterOf, nameOf } from '@/data/quick';
 import { totalsOf } from '@/data/store';
 import type { Bill, PersonId } from '@/data/types';
 import { listNames } from '@/lib/format';
-import { avatarColor, colors, fonts, stroke } from '@/theme/tokens';
+import { avatarColor, colors, fonts, radius, shadow, stroke } from '@/theme/tokens';
 
+import { Icon } from '../Icon';
 import { Txt } from '../Txt';
 
 /** People shown as their own coin before a "+N". */
@@ -29,6 +30,9 @@ const BIG = 0.66;
 const SMALL = 0.3;
 /** How far coins may tuck into each other (negative overlaps). */
 const GAP = -6;
+/** The + badge's size, when there is one, and how far past the coin's rim its middle sits. */
+const PLUS = 28;
+const PLUS_OUT = 4;
 
 type Coin = { key: string; d: number; id?: PersonId; more?: number };
 type Placed = Coin & { x: number; y: number };
@@ -76,16 +80,33 @@ export function MoneyCoins({
   width,
   height,
   onPress,
+  sizeBy,
+  say,
+  plus = false,
 }: {
   group: Bill;
   width: number;
   height: number;
   onPress: () => void;
+  /**
+   * What sizes a coin, in place of the money they're up or down in the group: a bill's tagging
+   * screen sizes them by each person's share so far (the founder, 9 Dec: Who's here "like the Don
+   * Julio group").
+   */
+  sizeBy?: (id: PersonId) => number;
+  /** What the sizes mean, for a screen reader. */
+  say?: string;
+  /**
+   * A small round + ON the rim of the bottom-right coin, so the cluster reads as a button (the
+   * founder, 10 Dec, on a bill's tagging screen: "keep a small plus button at the name icon… so
+   * people know it's a button", then "attach it to the coin"). Only a sign: the cluster takes the tap.
+   */
+  plus?: boolean;
 }) {
   // Reads the example data, which changes in place: not memoised by the React Compiler.
   'use no memo';
   const totals = totalsOf(group);
-  const money = (id: PersonId) => Math.abs(totals.get(id)?.balance ?? 0);
+  const money = sizeBy ?? ((id: PersonId) => Math.abs(totals.get(id)?.balance ?? 0));
   const everyone = [...group.people].sort((a, b) => money(b) - money(a));
   const shown = everyone.slice(0, MOST);
   const rest = everyone.length - shown.length;
@@ -108,13 +129,26 @@ export function MoneyCoins({
     scale *= 0.92;
   }
 
+  // The + sits on the rim of the coin that reaches furthest to the bottom right, at 45°, a little
+  // out (`PLUS_OUT`) so it hangs off the edge clear of the letter, kept inside the space.
+  const rim = (c: Placed) => {
+    const out = (c.d / 2 + PLUS_OUT) * Math.SQRT1_2;
+    return { x: c.x + out, y: c.y + out };
+  };
+  const reach = (c: Placed) => rim(c).x + rim(c).y;
+  const anchor = plus && placed?.length ? placed.reduce((a, c) => (reach(c) > reach(a) ? c : a)) : null;
+  const badge = anchor && {
+    x: Math.min(width - PLUS / 2, rim(anchor).x),
+    y: Math.min(height - PLUS / 2, rim(anchor).y),
+  };
+
   const names = listNames(everyone.map((id) => (id === ME ? 'you' : nameOf(id))));
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`Who’s in: ${names}. The bigger the coin, the more money they have to settle.`}
-      accessibilityHint="Opens everyone in the group"
+      accessibilityLabel={`Who’s in: ${names}. ${say ?? 'The bigger the coin, the more money they have to settle.'}`}
+      accessibilityHint={sizeBy ? 'Opens who’s in, to add people' : 'Opens everyone in the group'}
       hitSlop={4}
       style={({ pressed }) => [{ width, height }, pressed && styles.pressed]}>
       {(placed ?? []).map((c) => (
@@ -143,6 +177,11 @@ export function MoneyCoins({
           </Txt>
         </View>
       ))}
+      {badge ? (
+        <View pointerEvents="none" style={[styles.plus, { left: badge.x - PLUS / 2, top: badge.y - PLUS / 2 }]}>
+          <Icon name="plus" size={14} strokeWidth={3} color={colors.ink} />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -156,4 +195,17 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
   },
   pressed: { opacity: 0.85 },
+  /** White, the app's outline and its smallest hard shadow: a button on the coin. */
+  plus: {
+    position: 'absolute',
+    width: PLUS,
+    height: PLUS,
+    borderRadius: radius.pill,
+    borderWidth: stroke.m,
+    borderColor: colors.line,
+    backgroundColor: colors.paper,
+    boxShadow: shadow.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

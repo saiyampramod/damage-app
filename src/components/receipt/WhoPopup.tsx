@@ -15,17 +15,19 @@ import { everyone, groupPeople, nameOf, openGroups, recentPeople } from '@/data/
 import { billById } from '@/data/store';
 import { idle } from '@/data/sync';
 import type { Bill, PersonId } from '@/data/types';
-import { listNames } from '@/lib/format';
 import { shareText } from '@/lib/pay';
 import { colors, gutter, radius, shadow, stroke } from '@/theme/tokens';
 
 import { InviteQR, inviteCode, inviteLink } from '../group/InviteQR';
 import { Icon } from '../Icon';
-import { GroupFan, SearchField, StickerRow } from '../ledger/parts';
+import { GroupFan, SearchField } from '../ledger/parts';
+import { PeekRow } from '../PeekRow';
 import { Sheet } from '../Sheet';
 import { Txt } from '../Txt';
 
-import { BigButton, Cta, Face, SheetFoot, SheetHead } from './parts';
+import { IconButton } from '../group/AddToGroup';
+
+import { Cta, Face, SheetFoot, SheetHead } from './parts';
 
 /**
  * The bill's link. On the web build the website serves (at /app) it's the website's own guest
@@ -42,7 +44,13 @@ export async function shareBill(bill: Bill) {
   await shareText(`Tag what you had on ${bill.name}: ${billLink(bill)}`);
 }
 
-const who = (ids: PersonId[]) => listNames(ids.map(nameOf));
+/** Everyone on it, as a group's Who's in has them: 58 faces in 66 slots, the next one peeking in. */
+const FACE = 58;
+const SLOT = 66;
+/** Between the QR and the two tiles beside it, and between the tiles. */
+const MID_GAP = 12;
+/** How much of that row the QR takes. */
+const QR_SHARE = 0.48;
 
 export function WhoPopup({
   bill,
@@ -61,6 +69,11 @@ export function WhoPopup({
   const insets = useSafeAreaInsets();
   const group = bill.groupId ? billById(bill.groupId) : undefined;
   const others = bill.people.filter((p) => p !== ME);
+  // The QR's card takes just under half the row, so "Part of a group" fits beside it on one line,
+  // and stands as tall as the two tiles; the code fills its width (a frame 10 in, a 2.5 outline).
+  const [midW, setMidW] = useState(0);
+  const qrW = midW ? Math.round((midW - MID_GAP) * QR_SHARE) : 150;
+  const qrSize = qrW - 2 * (10 + stroke.m);
 
   return (
     <Modal transparent visible animationType="fade" onRequestClose={onDone} statusBarTranslucent>
@@ -78,77 +91,79 @@ export function WhoPopup({
           accessibilityViewIsModal
           accessibilityLabel="Who’s in?">
           <SheetHead title="Who’s in?" onClose={onDone} />
-          <View style={styles.two}>
-            <Pressable
-              onPress={onPeople}
-              accessibilityRole="button"
-              accessibilityState={{ selected: others.length > 0 && !group }}
-              style={({ pressed }) => [
-                styles.tile,
-                others.length > 0 && !group && { backgroundColor: colors.go },
-                pressed && styles.pressed,
-              ]}>
-              <Icon name="peoplePlus" size={26} strokeWidth={2.2} color={colors.ink} />
-              <Txt variant="rowTitle" style={{ fontSize: 15 }}>
-                Add people
-              </Txt>
-            </Pressable>
-            <Pressable
-              onPress={onGroup}
-              accessibilityRole="button"
-              accessibilityState={{ selected: !!group }}
-              style={({ pressed }) => [
-                styles.tile,
-                !!group && { backgroundColor: colors.go },
-                pressed && styles.pressed,
-              ]}>
-              <View style={{ marginLeft: -4, marginTop: -6 }}>
-                <GroupFan tones={['owe', 'owe', 'owe']} />
-              </View>
-              <Txt variant="rowTitle" style={{ fontSize: 15 }}>
-                Part of a group
-              </Txt>
-            </Pressable>
-          </View>
-          {others.length ? (
-            <View style={styles.inRow}>
-              <StickerRow ids={bill.people} size={28} />
-              <Txt variant="body" numberOfLines={1} style={styles.inText}>
-                {group ? <Txt variant="label">{`${group.name} · `}</Txt> : null}
-                {who(bill.people)}
-              </Txt>
-            </View>
-          ) : null}
-          <View style={styles.or}>
-            <View style={styles.orLine} />
-            <Txt variant="eyebrow" color={colors.inkHint}>
-              OR SHARE IT
+          {/* The founder's sketch, 9 Dec: everyone's names on top; the QR on the left with Add people
+              and Part of a group stacked beside it; a round Share link next to Done. */}
+          {group ? (
+            <Txt variant="eyebrow" color={colors.inkHint} numberOfLines={1} style={styles.inGroup}>
+              {`In ${group.name}`.toUpperCase()}
             </Txt>
-            <View style={styles.orLine} />
+          ) : null}
+          {/* Everyone on it, one sideways row with their names ("the name scrolling carousel… instead
+              of the SJRNA"; it was a strip of stacked faces). */}
+          <PeekRow item={SLOT} face={FACE} gap={10} lead={gutter} style={styles.people}>
+            {bill.people.map((p) => (
+              <View key={p} style={styles.person}>
+                <View>
+                  <Face id={p} size={FACE} />
+                  {p === ME ? <View style={styles.meDot} /> : null}
+                </View>
+                <Txt variant="label" color={colors.inkSoft} numberOfLines={1}>
+                  {p === ME ? 'You' : nameOf(p)}
+                </Txt>
+              </View>
+            ))}
+          </PeekRow>
+          {/* A rule between each part, with room round it (the founder: "give it space", "give it
+              line breaks"). */}
+          <View style={styles.split} />
+          <View style={styles.middle} onLayout={(e) => setMidW(e.nativeEvent.layout.width)}>
+            <View style={[styles.qr, { width: qrW }]}>
+              <InviteQR code={inviteCode(bill.id)} size={qrSize} label="QR code to join the bill" style={styles.qrFill} />
+            </View>
+            <View style={styles.stack}>
+              <Pressable
+                onPress={onPeople}
+                accessibilityRole="button"
+                accessibilityState={{ selected: others.length > 0 && !group }}
+                style={({ pressed }) => [
+                  styles.tile,
+                  others.length > 0 && !group && { backgroundColor: colors.go },
+                  pressed && styles.pressed,
+                ]}>
+                <Icon name="peoplePlus" size={28} strokeWidth={2.2} color={colors.ink} />
+                <Txt variant="rowTitle" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.tileText}>
+                  Add people
+                </Txt>
+              </Pressable>
+              <Pressable
+                onPress={onGroup}
+                accessibilityRole="button"
+                accessibilityState={{ selected: !!group }}
+                style={({ pressed }) => [
+                  styles.tile,
+                  !!group && { backgroundColor: colors.go },
+                  pressed && styles.pressed,
+                ]}>
+                <View style={styles.fan}>
+                  <GroupFan tones={['owe', 'owe', 'owe']} />
+                </View>
+                <Txt variant="rowTitle" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.tileText}>
+                  Part of a group
+                </Txt>
+              </Pressable>
+            </View>
           </View>
-          <View style={styles.qr}>
-            <InviteQR code={inviteCode(bill.id)} size={140} />
-          </View>
-          <View style={styles.share}>
-            <BigButton label="Share link" icon="link" height={48} onPress={() => shareBill(bill)} />
-          </View>
-          {others.length ? (
-            <SheetFoot>
+          <View style={[styles.split, styles.splitFoot]} />
+          <SheetFoot>
+            <IconButton icon="link" label="Share link" onPress={() => shareBill(bill)} />
+            {/* Nobody added yet: closing is the least important thing here, so it isn't lime (the
+                founder's call). */}
+            {others.length ? (
               <Cta label="Done" onPress={onDone} />
-            </SheetFoot>
-          ) : (
-            // Nobody added yet: closing is the least important thing here, so it's quiet text, not
-            // a lime button (the founder's call).
-            <Pressable
-              onPress={onDone}
-              hitSlop={10}
-              accessibilityRole="button"
-              style={({ pressed }) => [styles.skip, pressed && { opacity: 0.6 }]}>
-              <Txt variant="label" color={colors.inkHint} style={styles.skipText}>
-                Skip for now
-              </Txt>
-            </Pressable>
-          )}
+            ) : (
+              <Cta label="Skip for now" kind="grey" onPress={onDone} />
+            )}
+          </SheetFoot>
         </Animated.View>
       </ScrollView>
     </Modal>
@@ -341,8 +356,6 @@ export function WhoSheet({
 }
 
 const styles = StyleSheet.create({
-  skip: { alignSelf: 'center', minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, marginTop: 6 },
-  skipText: { fontSize: 14, textDecorationLine: 'underline' },
   veil: { flex: 1, backgroundColor: colors.veil },
   center: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: gutter },
   card: {
@@ -351,15 +364,21 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
     borderRadius: 24,
     boxShadow: `5px 5px 0px ${colors.shade}`,
-    paddingTop: 10,
-    paddingBottom: 16,
+    paddingTop: 12,
+    paddingBottom: 24,
   },
   pressed: { transform: [{ translateX: 2 }, { translateY: 2 }], boxShadow: 'none' },
-  two: { flexDirection: 'row', gap: 10, paddingHorizontal: gutter, paddingTop: 6 },
+  people: { marginTop: 12 },
+  /** The line between the popup's parts. */
+  split: { height: 1.5, backgroundColor: colors.chipEdge, marginHorizontal: gutter, marginVertical: 22 },
+  /** The buttons bring 10 of their own above them. */
+  splitFoot: { marginBottom: 10 },
+  middle: { flexDirection: 'row', gap: MID_GAP, marginHorizontal: gutter },
+  stack: { flex: 1, gap: MID_GAP },
   tile: {
     flex: 1,
-    height: 104,
-    padding: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
     justifyContent: 'space-between',
     borderWidth: stroke.s,
     borderColor: colors.line,
@@ -367,29 +386,24 @@ const styles = StyleSheet.create({
     backgroundColor: colors.paper,
     boxShadow: shadow.s,
   },
-  inRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 12,
-    marginHorizontal: gutter,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    backgroundColor: colors.highlightSoft,
+  inGroup: { marginHorizontal: gutter, marginTop: 6, marginBottom: 4 },
+  tileText: { fontSize: 16 },
+  /** The three fanned tags, a little smaller to fit a half-height tile. */
+  fan: { width: 44, height: 38, marginLeft: -4, marginTop: -6, transform: [{ scale: 0.9 }], transformOrigin: 'top left' },
+  person: { alignItems: 'center', gap: 6, width: SLOT },
+  meDot: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    borderWidth: stroke.s,
+    borderColor: colors.line,
+    backgroundColor: colors.highlight,
   },
-  inText: { flex: 1, fontSize: 13.5, lineHeight: 18 },
-  or: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 16,
-    marginBottom: 12,
-    marginHorizontal: gutter,
-  },
-  orLine: { flex: 1, height: 1.5, backgroundColor: colors.chipEdge },
-  qr: { alignSelf: 'center', borderRadius: 16, boxShadow: `3px 3px 0px ${colors.highlight}` },
-  share: { flexDirection: 'row', marginTop: 10, marginHorizontal: gutter, marginBottom: 4 },
+  qr: { borderRadius: 16, boxShadow: `3px 3px 0px ${colors.highlight}` },
+  qrFill: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
   section: { paddingTop: 16, paddingBottom: 4, paddingHorizontal: 18 },
   none: { paddingHorizontal: 18, paddingVertical: 12, fontSize: 14 },
   row: {

@@ -49,6 +49,14 @@ export const colors = {
   chipEdge: 'rgba(0,0,0,0.2)',
   /** A row while it's pressed, and the inside of an opened group stack. */
   pressed: 'rgba(0,0,0,0.04)',
+  /**
+   * The tagging screen's top, behind its Items | Who paid tabs (the founder, 9 Dec, after Swiggy's
+   * tabs; lime since "can you green lime the grey"): the tab you're on is white and runs into the
+   * white page below.
+   */
+  tabBand: palette.lime,
+  /** A tab you're not on, a paler shape on `tabBand`. */
+  tabIdle: 'rgba(255,255,255,0.55)',
   /** A placeholder that shimmers while something loads (Settle up's pay pop-up). */
   skeleton: palette.skeleton,
   inset: palette.offWhite,
@@ -105,6 +113,10 @@ export const colors = {
   needsFill: palette.lime,
   /** Price tags are coloured by what they are (the founder's call, 27 Oct): a bill on its own is white, a group is lime, a recurring bill is black. Money and stage are in the words, not the fill. A bill was cream (#f4f1e0) until the founder, 15 Nov: "I don't want the cream color anywhere". */
   tagBill: palette.white,
+  /** Every price tag, bill, group or recurring (the founder, 8 Dec: "let's make the bills all lime"). */
+  priceTag: palette.lime,
+  /** A settled bill's card: the lime washed out, so its words stay at full strength (no fading). */
+  priceTagSettled: palette.limeWash,
   tagGroup: palette.lime,
   tagGroupSlip: palette.limeWash,
   tagRecur: palette.black,
